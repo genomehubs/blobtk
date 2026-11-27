@@ -145,7 +145,7 @@ pub struct GHubsFileConfig {
     pub name: PathBuf,
     /// Additional configuration files that must be loaded
     /// before this file
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing)]
     pub needs: Option<PathBufOrVec>,
     /// Organelle type
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1639,19 +1639,41 @@ fn process_value(
     let mut invalid_values = vec![];
     let mut status = ValidationStatus::None;
     // Use field separator if present, otherwise default to ';'
-    let sep = field
-        .separator
-        .as_ref()
-        .map(|s| match s {
-            StringOrVec::Single(sep) => sep.as_str(),
-            StringOrVec::Multiple(vec) => vec.first().map(|s| s.as_str()).unwrap_or(";"),
-        })
-        .unwrap_or(";");
-    let mut input_values: Vec<String> = value
-        .split(sep)
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty() && s != "None" && s != "NA")
-        .collect();
+    let mut input_values: Vec<String> = vec![];
+
+    let sep = field.separator.as_ref().map(|s| match s {
+        StringOrVec::Single(sep) => vec![sep.clone()],
+        StringOrVec::Multiple(vec) => vec.clone(),
+    });
+
+    if let Some(separators) = sep {
+        let mut new_value = value.clone();
+        for separator in separators {
+            if value.contains(&separator) {
+                new_value = value.replace(&separator, ";");
+            }
+        }
+        input_values = new_value
+            .split(";")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && s != "None" && s != "NA")
+            .collect();
+    } else {
+        input_values.push(value);
+    }
+    // let sep = field
+    //     .separator
+    //     .as_ref()
+    //     .map(|s| match s {
+    //         StringOrVec::Single(sep) => sep.as_str(),
+    //         StringOrVec::Multiple(vec) => vec.first().map(|s| s.as_str()).unwrap_or(";"),
+    //     })
+    //     .unwrap_or(";");
+    // let mut input_values: Vec<String> = value
+    //     .split(sep)
+    //     .map(|s| s.trim().to_string())
+    //     .filter(|s| !s.is_empty() && s != "None" && s != "NA")
+    //     .collect();
     if input_values.is_empty() {
         return Ok((vec![], vec![], ValidationStatus::Blank));
     }

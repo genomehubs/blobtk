@@ -114,6 +114,9 @@ pub fn busco_core_attributes(
             Some(AttributeDocOverrides {
                 display_name: Some("BUSCO Status".to_string()),
                 description: Some("BUSCO gene prediction status".to_string()),
+                constraint: Some(serde_json::json!({
+                    "enum": ["complete", "duplicated", "fragmented", "missing"]
+                })),
                 ..default_overrides.clone()
             }),
         ),
