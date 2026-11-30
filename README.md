@@ -1,4 +1,4 @@
-# BlobTk (v0.8.4)
+# BlobTk (v0.8.5)
 
 ## About
 
