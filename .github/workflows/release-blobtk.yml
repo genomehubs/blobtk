@@ -414,7 +414,7 @@ jobs:
       - name: copy files
         run: |
           mkdir -p ./conda/dist
-          cp ./dist/*/*macos*x86_64.whl ./conda/dist/
+          cp ./dist/*/blobtk-*-macosx_10_13_x86_64.whl ./conda/dist/
           cp ./dist/*/blobtk-macos-x64 ./conda/dist/blobtk
       - name: conda build
         run: |
