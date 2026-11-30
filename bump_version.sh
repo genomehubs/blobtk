@@ -39,8 +39,7 @@ if [ -n "$(git status --porcelain)" ]; then
   exit 1
 fi
 
-cd rust &&
-export PYTHONPATH="$ROOT_DIR/rust${PYTHONPATH:+:$PYTHONPATH}"
+cd rust
 
 "$CARGO_BIN" fmt --all -- --check
 

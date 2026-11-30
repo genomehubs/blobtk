@@ -22,7 +22,7 @@ path = "src/lib.rs"
 crate-type = ["cdylib", "lib"]
 
 [profile.release]
-strip = true
+strip = false
 lto = true
 codegen-units = 1
 panic = "abort"
