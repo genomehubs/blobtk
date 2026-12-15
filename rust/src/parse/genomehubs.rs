@@ -1647,14 +1647,16 @@ fn process_value(
     });
 
     if let Some(separators) = sep {
-        let mut new_value = value.clone();
-        for separator in separators {
-            if value.contains(&separator) {
-                new_value = value.replace(&separator, ";");
-            }
-        }
-        input_values = new_value
-            .split(";")
+        // Fold so each separator is applied to the result of the previous replacement
+        let normalised = separators
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .fold(value, |acc, sep| {
+                acc.split(sep).map(str::trim).collect::<Vec<_>>().join(";")
+            });
+        input_values = normalised
+            .split(';')
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty() && s != "None" && s != "NA")
             .collect();
@@ -1708,7 +1710,7 @@ fn process_value(
         let (val, val_status) = apply_function(v.clone(), field);
         if val_status == ValidationStatus::Valid {
             values.push((val.clone(), v.clone()));
-        } else {
+        } else if val_status != ValidationStatus::Blank {
             invalid_values.push(v.clone());
         }
         status = match (status.clone(), val_status) {
