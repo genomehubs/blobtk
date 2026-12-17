@@ -11,6 +11,9 @@ on:
         required: false
         default: "true"
 
+permissions:
+  contents: read
+
 env:
   VERSION: ${{ github.ref_name }}
 
@@ -18,8 +21,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/cache@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin/
@@ -31,7 +34,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.91.0
           targets: x86_64-unknown-linux-gnu
@@ -53,8 +56,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name ==
       'workflow_dispatch'
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/cache@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin/
@@ -65,11 +68,11 @@ jobs:
           key: ${{ runner.os }}-cargo-x86_64-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-x86_64-
-      - uses: actions/setup-python@v4
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.10"
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.91.0
           targets: x86_64-apple-darwin
@@ -84,7 +87,7 @@ jobs:
         run: |
           bash ./.github/scripts/check-macos-min-version.sh ./rust/target/x86_64-apple-darwin/release/blobtk-macos-x64 10.13
       - name: Upload binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binaries-macos-x64
           path: rust/target/x86_64-apple-darwin/release/blobtk-macos-*
@@ -95,8 +98,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name ==
       'workflow_dispatch'
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/cache@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin/
@@ -107,11 +110,11 @@ jobs:
           key: ${{ runner.os }}-cargo-arm64-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-arm64-
-      - uses: actions/setup-python@v4
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.10"
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.91.0
           targets: aarch64-apple-darwin
@@ -128,7 +131,7 @@ jobs:
         run: |
           bash ./.github/scripts/check-macos-min-version.sh ./rust/target/aarch64-apple-darwin/release/blobtk-macos-arm64 11.0
       - name: Upload binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binaries-macos-arm64
           path: rust/target/aarch64-apple-darwin/release/blobtk-macos-*
@@ -139,8 +142,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name ==
       'workflow_dispatch'
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/cache@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin/
@@ -154,7 +157,7 @@ jobs:
       - name: Install static libraries for C
         run: sudo apt-get install -y libc6-dev
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.91.0
           targets: x86_64-unknown-linux-gnu
@@ -166,7 +169,7 @@ jobs:
         run: |
           mv ./rust/target/x86_64-unknown-linux-gnu/release/blobtk ./rust/target/release/blobtk-linux
       - name: Upload binary
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binaries-linux
           path: ./rust/target/release/blobtk-*
@@ -177,8 +180,8 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/') || github.event_name ==
       'workflow_dispatch'
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/cache@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin/
@@ -190,7 +193,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
       - name: Build sdist
-        uses: PyO3/maturin-action@v1
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           command: sdist
           args: --out dist -m rust/Cargo.toml
@@ -198,7 +201,7 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: 1.91.0
       - name: Upload sdist
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheels-sdist
           path: dist
@@ -222,8 +225,8 @@ jobs:
         target:
           - x86_64 # , x86, aarch64, armv7, s390x, ppc64le]
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/cache@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin/
@@ -234,11 +237,11 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
-      - uses: actions/setup-python@v4
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
       - name: Build custom manylinux image
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ./.github/manylinux
           file: ./.github/manylinux/Dockerfile
@@ -265,7 +268,7 @@ jobs:
             "$PYBIN" -m maturin build --release --out /io/dist -i "$PYBIN" -m /io/rust/Cargo.toml --manylinux 2014
           '
       - name: Upload wheels
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheels-linux-${{ matrix.python }}
           path: dist
@@ -310,8 +313,8 @@ jobs:
           - "3.14"
           # - "3.15" # awaiting PyO3 support
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/cache@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin/
@@ -322,11 +325,11 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
-      - uses: actions/setup-python@v4
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{matrix.python}}
       - name: Build wheels
-        uses: PyO3/maturin-action@v1
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           args: --release --out dist -i python${{matrix.python}} --target
             x86_64-apple-darwin -m rust/Cargo.toml
@@ -336,7 +339,7 @@ jobs:
           RUSTUP_TOOLCHAIN: 1.91.0
           MACOSX_DEPLOYMENT_TARGET: "10.13"
       - name: Build universal wheels
-        uses: PyO3/maturin-action@v1
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           args: --release --out dist -i python${{matrix.python}} -m rust/Cargo.toml
           sccache: "true"
@@ -367,7 +370,7 @@ jobs:
             rm -rf "$tmpdir"
           done
       - name: Upload wheels
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheels-macos-${{matrix.python}}
           path: dist
@@ -377,19 +380,19 @@ jobs:
     if: github.ref == 'refs/heads/develop'
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Login to Docker Hub
-        uses: docker/login-action@v2
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKER_HUB_USERNAME }}
           password: ${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}
       - name: Extract metadata (tags, labels) for Docker
         id: meta
-        uses: docker/metadata-action@v4
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: genomehubs/blobtk
       - name: Build and push Docker image
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ./rust
           push: true
@@ -405,13 +408,13 @@ jobs:
       - macos-binary
       - macos-wheels
     steps:
-      - uses: actions/checkout@v3
-      - uses: conda-incubator/setup-miniconda@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: conda-incubator/setup-miniconda@be893c923ea9cf1cf7cd510fbdde27c7e18cbdcb # v4.1.0
         with:
           auto-update-conda: true
           python-version: "3.10"
           miniforge-version: "latest"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: ./dist
       - name: copy files
@@ -425,7 +428,7 @@ jobs:
           mkdir -p ./dist/osx-64
           conda build --no-anaconda-upload ./conda --output-folder ./dist
       - name: Upload package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: conda-macos
           path: dist/osx-64
@@ -439,8 +442,8 @@ jobs:
       - linux-binary
       - linux-wheels
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: ./dist
       - name: copy files
@@ -448,7 +451,7 @@ jobs:
           mkdir -p ./conda/dist
           cp ./dist/*/*linux*.whl ./conda/dist/
           cp ./dist/*/blobtk-linux ./conda/dist/blobtk
-      - uses: conda-incubator/setup-miniconda@v2
+      - uses: conda-incubator/setup-miniconda@be893c923ea9cf1cf7cd510fbdde27c7e18cbdcb # v4.1.0
         with:
           miniforge-version: "latest"
           auto-activate-base: true
@@ -459,7 +462,7 @@ jobs:
           mkdir -p ./dist/linux-64
           conda build --no-anaconda-upload ./conda --output-folder ./dist
       - name: Upload package
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: conda-linux
           path: dist/linux-64
@@ -467,6 +470,8 @@ jobs:
   create-github-release:
     name: Create GitHub release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     needs:
       - verify-linux-wheels
       - verify-linux-binary
@@ -478,12 +483,12 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/') || (github.event_name ==
       'workflow_dispatch' && github.event.inputs.dry_run == 'false')
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: ./dist
       - name: create release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
           files: |
             dist/binaries-*/blobtk-*
@@ -499,9 +504,9 @@ jobs:
     needs:
       - create-github-release
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: 1.91.0
       - name: Publish
@@ -516,10 +521,10 @@ jobs:
     needs:
       - create-github-release
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
-      - uses: actions/setup-python@v4
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.10"
       - name: Publish to PyPI
@@ -550,13 +555,13 @@ jobs:
           - "3.14"
           # - "3.15" # awaiting PyO3 support
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: wheels-linux-${{ matrix.python }}
           path: dist
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
       - name: Install wheel and run import + smoke test
@@ -607,8 +612,8 @@ jobs:
     if: ${{ startsWith(github.ref, 'refs/tags/') || github.event_name ==
       'workflow_dispatch' }}
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: binaries-linux
           path: dist
@@ -641,13 +646,13 @@ jobs:
           - "3.14"
           # - "3.15" # awaiting PyO3 support
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: wheels-macos-${{ matrix.python }}
           path: dist
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
       - name: Install wheel and run import + smoke test
@@ -698,12 +703,12 @@ jobs:
     if: ${{ startsWith(github.ref, 'refs/tags/') || github.event_name ==
       'workflow_dispatch' }}
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: binaries-macos-x64
           path: dist/x64
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: binaries-macos-arm64
           path: dist/arm64
@@ -733,21 +738,21 @@ jobs:
       - create-github-release
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Login to Docker Hub
         if: startsWith(github.ref, 'refs/tags/') || (github.event_name ==
           'workflow_dispatch' && github.event.inputs.dry_run == 'false')
-        uses: docker/login-action@v2
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ secrets.DOCKER_HUB_USERNAME }}
           password: ${{ secrets.DOCKER_HUB_ACCESS_TOKEN }}
       - name: Extract metadata (tags, labels) for Docker
         id: meta
-        uses: docker/metadata-action@v4
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: genomehubs/blobtk
       - name: Build and push Docker image
-        uses: docker/build-push-action@v4
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./rust/Dockerfile
@@ -765,7 +770,7 @@ jobs:
     needs:
       - test
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build Docker image
         run: |
           IMG_TAG=genomehubs/blobtk:verify-${{ github.run_id }}
@@ -785,11 +790,11 @@ jobs:
     needs:
       - create-github-release
     steps:
-      - uses: actions/checkout@v3
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: ./dist
-      - uses: conda-incubator/setup-miniconda@v2
+      - uses: conda-incubator/setup-miniconda@be893c923ea9cf1cf7cd510fbdde27c7e18cbdcb # v4.1.0
         with:
           miniconda-version: latest
           auto-activate-base: true
