@@ -988,16 +988,24 @@ impl SyntenyBlockSet {
     // }
 
     pub fn set_metrics(&mut self, group_count: usize) -> () {
-        let majority_group = self.counts.iter().max_by(|(_, a), (_, b)| a.cmp(b));
-        let majority_group_count = majority_group.map(|(_, count)| *count).unwrap_or(0);
+        // A tie at the top count means there is no majority group: the ID is
+        // left unset and the threshold flag is false.
+        let max_count = self.counts.values().copied().max().unwrap_or(0);
+        let top_group_count = self.counts.values().filter(|&&c| c == max_count).count();
+        let majority_group = if top_group_count == 1 {
+            self.counts.iter().find(|(_, count)| **count == max_count)
+        } else {
+            None
+        };
+        let majority_group_count = max_count;
         let majority_group_id = majority_group.map(|(group_id, _)| group_id.clone());
         let majority_group_fraction = if self.total_loci == 0 {
             None
         } else {
             Some(majority_group_count as f64 / self.total_loci as f64)
         };
-        let majority_group_threshold_flag =
-            majority_group_fraction.map_or(false, |value| value > (1.0 / 3.0));
+        let majority_group_threshold_flag = majority_group.is_some()
+            && majority_group_fraction.map_or(false, |value| value > (1.0 / 3.0));
         let mut group_counts: Vec<(String, usize)> = self
             .counts
             .iter()
@@ -1511,21 +1519,18 @@ pub fn parse_busco_files(
             eprintln!("    Indexing {} BUSCO features", busco_docs.len());
             let wrapped_docs = client.wrap_for_bulk_index(busco_docs)?;
             client.index_documents("feature", wrapped_docs)?;
-            client.refresh("feature")?;
         }
 
         if synteny_index_mode.index_synteny_loci && !synteny_locus_docs.is_empty() {
             eprintln!("    Indexing {} synteny loci", synteny_locus_docs.len());
             let wrapped_docs = client.wrap_for_bulk_index(synteny_locus_docs)?;
             client.index_documents("feature", wrapped_docs)?;
-            client.refresh("feature")?;
         }
 
         if synteny_index_mode.index_synteny_blocks && !synteny_block_docs.is_empty() {
             eprintln!("    Indexing {} synteny blocks", synteny_block_docs.len());
             let wrapped_docs = client.wrap_for_bulk_index(synteny_block_docs)?;
             client.index_documents("feature", wrapped_docs)?;
-            client.refresh("feature")?;
         }
 
         if !attribute_docs.is_empty() {

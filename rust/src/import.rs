@@ -1017,7 +1017,6 @@ pub(crate) fn sync_attribute_documents(
         eprintln!("    Indexing {} attribute documents", merged_docs.len());
         let wrapped_docs = client.wrap_for_bulk_index(merged_docs)?;
         client.index_documents("attributes", wrapped_docs)?;
-        client.refresh("attributes")?;
     }
 
     Ok(())
@@ -1428,7 +1427,6 @@ fn attach_counts_and_index_sequences(
 
         let wrapped_docs = client.wrap_for_bulk_index(seq_docs)?;
         client.index_documents("feature", wrapped_docs)?;
-        client.refresh("feature")?;
     }
 
     Ok(())
@@ -1487,7 +1485,6 @@ fn parse_bed_and_index(
 
         let wrapped_docs = client.wrap_for_bulk_index(window_vec)?;
         client.index_documents("feature", wrapped_docs)?;
-        client.refresh("feature")?;
     }
 
     Ok(())
@@ -1620,9 +1617,15 @@ fn clear_feature_data(es_cfg: &EsConfig) -> Result<(), error::Error> {
                 }
             }),
         )?;
-        client.refresh("attributes")?;
     }
 
+    Ok(())
+}
+
+fn refresh_import_indices(es_cfg: &EsConfig) -> Result<(), error::Error> {
+    let client = ElasticsearchClient::try_from(es_cfg)?;
+    client.refresh("feature")?;
+    client.refresh("attributes")?;
     Ok(())
 }
 
@@ -1739,6 +1742,8 @@ fn run_single_import_config(
             }
         }
     }
+
+    refresh_import_indices(&cfg.es)?;
 
     eprintln!("Import complete!");
     Ok(())
@@ -3114,5 +3119,71 @@ busco:
             .expect("group metrics should be set");
         assert_eq!(metrics.distinct_group_count, 2);
         assert!(!metrics.group_counts.is_empty());
+    }
+
+    #[test]
+    fn majority_group_is_unset_on_tie() {
+        let mut block_set = crate::parse::busco::SyntenyBlockSet::new(
+            "lineage".to_string(),
+            "seq-1".to_string(),
+            "asm".to_string(),
+            "tax".to_string(),
+        );
+        for (group, idx) in [("group-A", 1), ("group-B", 2)] {
+            block_set.add_locus_to_block(
+                group,
+                crate::parse::busco::BuscoFeature {
+                    id: format!("busco-{idx}"),
+                    status: "Complete".to_string(),
+                    score: 1.0,
+                    sequence: "seq-1".to_string(),
+                    start: 1 + (idx - 1) * 10,
+                    end: 10 + (idx - 1) * 10,
+                    strand: 1,
+                    length: 10,
+                },
+            );
+        }
+
+        block_set.set_metrics(block_set.group_model_count());
+        let metrics = block_set
+            .get_metrics()
+            .expect("group metrics should be set");
+        assert_eq!(metrics.majority_group_id, None);
+        assert!(!metrics.majority_group_threshold_flag);
+        assert_eq!(metrics.majority_group_count, 1);
+    }
+
+    #[test]
+    fn majority_group_is_set_for_strict_winner() {
+        let mut block_set = crate::parse::busco::SyntenyBlockSet::new(
+            "lineage".to_string(),
+            "seq-1".to_string(),
+            "asm".to_string(),
+            "tax".to_string(),
+        );
+        for (group, idx) in [("group-A", 1), ("group-A", 2), ("group-B", 3)] {
+            block_set.add_locus_to_block(
+                group,
+                crate::parse::busco::BuscoFeature {
+                    id: format!("busco-{idx}"),
+                    status: "Complete".to_string(),
+                    score: 1.0,
+                    sequence: "seq-1".to_string(),
+                    start: 1 + (idx - 1) * 10,
+                    end: 10 + (idx - 1) * 10,
+                    strand: 1,
+                    length: 10,
+                },
+            );
+        }
+
+        block_set.set_metrics(block_set.group_model_count());
+        let metrics = block_set
+            .get_metrics()
+            .expect("group metrics should be set");
+        assert_eq!(metrics.majority_group_id.as_deref(), Some("group-A"));
+        assert!(metrics.majority_group_threshold_flag);
+        assert_eq!(metrics.majority_group_count, 2);
     }
 }

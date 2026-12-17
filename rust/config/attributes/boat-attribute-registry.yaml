@@ -383,7 +383,7 @@ attributes:
     display_name: Majority group ID
     display_group: synteny
     display_level: 2
-    description: Dominant group assignment within the synteny context
+    description: Dominant group assignment within the synteny context; not set when the top group count is tied
     type: keyword
     status: active
     destination: nested
