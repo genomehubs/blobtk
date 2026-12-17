@@ -13,7 +13,7 @@ use crate::index::es::client::ElasticsearchClient;
 use crate::index::es::models::attribute_builder::build_attribute_document;
 use crate::index::es::models::documents::{AttributeDocument, FeatureDocument};
 use crate::index::es::models::nested_documents::NestedAttribute;
-use crate::parse::bed::{parse_bed_files, MultiBedConfig};
+use crate::parse::bed::MultiBedConfig;
 use crate::parse::busco::{
     attributes::SyntenyIndexMode, parse_busco_files, BlockSetMetrics, BuscoFileConfig,
     MultiBuscoConfig,
@@ -1171,128 +1171,164 @@ fn push_sequence_coverage_attrs(
     });
 }
 
-fn attach_bed_summary_metrics_to_sequences(
-    state: &mut ImportState,
-    bed_cfg: &MultiBedConfig,
-) -> Result<(), error::Error> {
-    let mut sequence_summary_attrs: HashMap<String, Vec<NestedAttribute>> = HashMap::new();
+/// Everything the BED tracks contribute, gathered from a single read of each file.
+struct BedScan {
+    bed_ids: HashSet<String>,
+    sequence_summary_attrs: HashMap<String, Vec<NestedAttribute>>,
+    window_docs: HashMap<String, FeatureDocument>,
+}
 
+fn scan_bed_tracks(
+    bed_cfg: &MultiBedConfig,
+    canonical_sequence_lengths: &HashMap<String, usize>,
+) -> Result<BedScan, error::Error> {
+    let mut scan = BedScan {
+        bed_ids: HashSet::new(),
+        sequence_summary_attrs: HashMap::new(),
+        window_docs: HashMap::new(),
+    };
     for bed_config in &bed_cfg.bed_configs {
         let per_seq_buffers = crate::parse::bed::read_bed_file(bed_config)?;
-        // Assembly median depth M per coverage column, shared with the window scoring.
-        let coverage_medians: Vec<Option<f64>> = bed_config
+        scan.bed_ids.extend(per_seq_buffers.keys().cloned());
+        collect_bed_sequence_summary_attrs(
+            bed_config,
+            &per_seq_buffers,
+            &mut scan.sequence_summary_attrs,
+        );
+        crate::parse::bed::add_window_docs_for_track(
+            bed_cfg,
+            bed_config,
+            per_seq_buffers,
+            Some(canonical_sequence_lengths),
+            &mut scan.window_docs,
+        )?;
+    }
+    Ok(scan)
+}
+
+fn collect_bed_sequence_summary_attrs(
+    bed_config: &crate::parse::bed::BedConfig,
+    per_seq_buffers: &HashMap<String, Vec<crate::parse::bed::Feature>>,
+    sequence_summary_attrs: &mut HashMap<String, Vec<NestedAttribute>>,
+) {
+    // Assembly median depth M per coverage column, shared with the window scoring.
+    let coverage_medians: Vec<Option<f64>> = bed_config
+        .value_columns
+        .iter()
+        .enumerate()
+        .map(|(index, column)| {
+            column.is_coverage().then(|| {
+                crate::parse::coverage_norm::assembly_median_depth(
+                    per_seq_buffers
+                        .values()
+                        .flat_map(|buffer| buffer.iter())
+                        .filter_map(|feature| feature.values.get(index).copied()),
+                )
+            })
+        })
+        .collect();
+    let assembly_stats: Vec<(f64, f64)> = bed_config
+        .value_columns
+        .iter()
+        .enumerate()
+        .map(|(index, column)| {
+            let values: Vec<f64> = per_seq_buffers
+                .values()
+                .flat_map(|buffer| buffer.iter())
+                .flat_map(|feature| feature.values.get(index).copied())
+                .collect();
+            column
+                .normalisation
+                .as_ref()
+                .map_or((0.0, 0.0), |normalisation| {
+                    crate::parse::bed::normalisation_stats_for_config(&values, normalisation)
+                })
+        })
+        .collect();
+
+    for (seq_id, buffer) in per_seq_buffers {
+        let values_by_column: Vec<Vec<f64>> = bed_config
             .value_columns
             .iter()
             .enumerate()
             .map(|(index, column)| {
-                column.is_coverage().then(|| {
-                    crate::parse::coverage_norm::assembly_median_depth(
-                        per_seq_buffers
-                            .values()
-                            .flat_map(|buffer| buffer.iter())
-                            .filter_map(|feature| feature.values.get(index).copied()),
-                    )
-                })
+                buffer
+                    .iter()
+                    .flat_map(|feature| feature.values.get(index).copied())
+                    .collect::<Vec<_>>()
             })
             .collect();
-        let assembly_stats: Vec<(f64, f64)> = bed_config
-            .value_columns
-            .iter()
-            .enumerate()
-            .map(|(index, column)| {
-                let values: Vec<f64> = per_seq_buffers
-                    .values()
-                    .flat_map(|buffer| buffer.iter())
-                    .flat_map(|feature| feature.values.get(index).copied())
-                    .collect();
-                column
+
+        let seq_attrs = sequence_summary_attrs.entry(seq_id.clone()).or_default();
+        for (index, column) in bed_config.value_columns.iter().enumerate() {
+            let values = &values_by_column[index];
+            if values.is_empty() {
+                continue;
+            }
+
+            let primary_summary = column
+                .summary_functions
+                .first()
+                .cloned()
+                .unwrap_or(crate::parse::bed::SummaryFunction::Mean);
+            let summary_value = primary_summary.compute(values);
+            if summary_value.is_finite() {
+                seq_attrs.push(NestedAttribute {
+                    key: column.label.clone(),
+                    half_float_value: Some(summary_value as f32),
+                    ..Default::default()
+                });
+            }
+
+            if column.is_coverage() {
+                let threshold = column
                     .normalisation
                     .as_ref()
-                    .map_or((0.0, 0.0), |normalisation| {
-                        crate::parse::bed::normalisation_stats_for_config(&values, normalisation)
-                    })
-            })
-            .collect();
-
-        for (seq_id, buffer) in per_seq_buffers {
-            let values_by_column: Vec<Vec<f64>> = bed_config
-                .value_columns
-                .iter()
-                .enumerate()
-                .map(|(index, column)| {
-                    buffer
-                        .iter()
-                        .flat_map(|feature| feature.values.get(index).copied())
-                        .collect::<Vec<_>>()
-                })
-                .collect();
-
-            let seq_attrs = sequence_summary_attrs.entry(seq_id.clone()).or_default();
-            for (index, column) in bed_config.value_columns.iter().enumerate() {
-                let values = &values_by_column[index];
-                if values.is_empty() {
-                    continue;
-                }
-
-                let primary_summary = column
-                    .summary_functions
-                    .first()
-                    .cloned()
-                    .unwrap_or(crate::parse::bed::SummaryFunction::Mean);
-                let summary_value = primary_summary.compute(values);
-                if summary_value.is_finite() {
-                    seq_attrs.push(NestedAttribute {
-                        key: column.label.clone(),
-                        half_float_value: Some(summary_value as f32),
-                        ..Default::default()
-                    });
-                }
-
-                if column.is_coverage() {
-                    let threshold = column
-                        .normalisation
-                        .as_ref()
-                        .and_then(|n| n.outlier_threshold);
-                    if let Some(median_depth) = coverage_medians.get(index).copied().flatten() {
-                        push_sequence_coverage_attrs(
-                            seq_attrs,
-                            &column.label,
-                            summary_value,
-                            median_depth,
-                            threshold,
-                        );
-                    }
-                } else if let Some(normalisation) = &column.normalisation {
-                    let transformed_key = column
-                        .transformed_name()
-                        .unwrap_or_else(|| format!("{}_zscore", column.label));
-                    let scope_stats = match normalisation.scope {
-                        crate::parse::bed::NormalisationScope::Assembly => {
-                            assembly_stats.get(index).copied().unwrap_or((0.0, 0.0))
-                        }
-                        crate::parse::bed::NormalisationScope::Sequence => {
-                            let seq_values: Vec<f64> = values.clone();
-                            crate::parse::bed::normalisation_stats_for_config(
-                                &seq_values,
-                                normalisation,
-                            )
-                        }
-                    };
-                    let transformed_value = crate::parse::bed::apply_normalisation(
+                    .and_then(|n| n.outlier_threshold);
+                if let Some(median_depth) = coverage_medians.get(index).copied().flatten() {
+                    push_sequence_coverage_attrs(
+                        seq_attrs,
+                        &column.label,
                         summary_value,
-                        normalisation,
-                        scope_stats,
+                        median_depth,
+                        threshold,
                     );
-                    seq_attrs.push(NestedAttribute {
-                        key: transformed_key,
-                        half_float_value: Some(transformed_value as f32),
-                        ..Default::default()
-                    });
                 }
+            } else if let Some(normalisation) = &column.normalisation {
+                let transformed_key = column
+                    .transformed_name()
+                    .unwrap_or_else(|| format!("{}_zscore", column.label));
+                let scope_stats = match normalisation.scope {
+                    crate::parse::bed::NormalisationScope::Assembly => {
+                        assembly_stats.get(index).copied().unwrap_or((0.0, 0.0))
+                    }
+                    crate::parse::bed::NormalisationScope::Sequence => {
+                        let seq_values: Vec<f64> = values.clone();
+                        crate::parse::bed::normalisation_stats_for_config(
+                            &seq_values,
+                            normalisation,
+                        )
+                    }
+                };
+                let transformed_value = crate::parse::bed::apply_normalisation(
+                    summary_value,
+                    normalisation,
+                    scope_stats,
+                );
+                seq_attrs.push(NestedAttribute {
+                    key: transformed_key,
+                    half_float_value: Some(transformed_value as f32),
+                    ..Default::default()
+                });
             }
         }
     }
+}
 
+fn apply_sequence_summary_attrs(
+    state: &mut ImportState,
+    sequence_summary_attrs: HashMap<String, Vec<NestedAttribute>>,
+) {
     for (seq_id, attrs) in sequence_summary_attrs {
         if let Some(seq_doc) = state.sequences.get_mut(&seq_id) {
             let mut existing = seq_doc.attributes.take().unwrap_or_default();
@@ -1300,23 +1336,14 @@ fn attach_bed_summary_metrics_to_sequences(
             seq_doc.attributes = Some(existing);
         }
     }
-
-    Ok(())
 }
 
 fn validate_bed_sequence_coverage(
     sequence_features: &HashMap<String, FeatureDocument>,
-    bed_cfg: &MultiBedConfig,
+    accession: &str,
+    bed_ids: &HashSet<String>,
 ) -> Result<(), error::Error> {
     let report_ids: HashSet<_> = sequence_features.keys().cloned().collect();
-    let mut bed_ids = HashSet::new();
-
-    for bed_config in &bed_cfg.bed_configs {
-        let per_seq_buffers = crate::parse::bed::read_bed_file(bed_config)?;
-        for seq_id in per_seq_buffers.keys() {
-            bed_ids.insert(seq_id.clone());
-        }
-    }
 
     if report_ids.is_empty() || bed_ids.is_empty() {
         return Ok(());
@@ -1351,7 +1378,7 @@ fn validate_bed_sequence_coverage(
         }
         return Err(error::Error::Generic(format!(
             "BED and sequence report IDs do not match for assembly {}. {}",
-            bed_cfg.accession,
+            accession,
             details.join("; ")
         )));
     }
@@ -1408,19 +1435,12 @@ fn attach_counts_and_index_sequences(
 }
 
 fn parse_bed_and_index(
-    bed_cfg: &MultiBedConfig,
+    window_docs: HashMap<String, FeatureDocument>,
     state: &mut ImportState,
     es_cfg: &EsConfig,
     import_opts: &Option<ImportOptions>,
 ) -> Result<(), error::Error> {
     let client = ElasticsearchClient::try_from(es_cfg)?;
-
-    let canonical_sequence_lengths: HashMap<String, usize> = state
-        .sequences
-        .iter()
-        .map(|(seq_id, feature)| (seq_id.clone(), feature.sequence_length))
-        .collect();
-    let window_docs = parse_bed_files(bed_cfg, Some(&canonical_sequence_lengths))?;
 
     // Attach tallied BUSCO counts to windows.
     // Intentionally do not attach sequence-level synteny summary metrics here:
@@ -1672,12 +1692,18 @@ fn run_single_import_config(
     let sequence_features = sequence_report::parse_sequence_report(sequence_report_cfg)?;
     import_state.sequences = sequence_features.clone();
 
-    validate_bed_sequence_coverage(&sequence_features, &cfg.bed)?;
+    let canonical_sequence_lengths: HashMap<String, usize> = import_state
+        .sequences
+        .iter()
+        .map(|(seq_id, feature)| (seq_id.clone(), feature.sequence_length))
+        .collect();
+    let bed_scan = scan_bed_tracks(&cfg.bed, &canonical_sequence_lengths)?;
+    validate_bed_sequence_coverage(&sequence_features, &cfg.bed.accession, &bed_scan.bed_ids)?;
 
     let seq_vec: Vec<_> = import_state.sequences.values().cloned().collect();
     create_attribute_docs_from_features(&seq_vec, &mut import_state, &cfg.es, &cfg.import)?;
 
-    attach_bed_summary_metrics_to_sequences(&mut import_state, &cfg.bed)?;
+    apply_sequence_summary_attrs(&mut import_state, bed_scan.sequence_summary_attrs);
 
     let window_cfg = cfg.bed.window_specs.clone();
     let busco_cfg = cfg.busco;
@@ -1698,8 +1724,13 @@ fn run_single_import_config(
     eprintln!("Step 3: Attaching counts to sequences and indexing...");
     attach_counts_and_index_sequences(&mut import_state, &cfg.es, &cfg.import)?;
 
-    eprintln!("Step 4: Parsing BED files and creating windows...");
-    parse_bed_and_index(&cfg.bed, &mut import_state, &cfg.es, &cfg.import)?;
+    eprintln!("Step 4: Indexing BED-derived windows...");
+    parse_bed_and_index(
+        bed_scan.window_docs,
+        &mut import_state,
+        &cfg.es,
+        &cfg.import,
+    )?;
     if let Some(import_opts) = &cfg.import {
         if let Some(tally_cfg) = &import_opts.busco_tallies {
             if let Some(output_path) = &tally_cfg.assembly_counts_output {
@@ -2493,29 +2524,9 @@ busco:
             ),
         )]);
 
-        let bed_cfg = MultiBedConfig {
-            accession: "GCA_test".to_string(),
-            taxon_id: "123".to_string(),
-            ancestors: vec![],
-            lines_per_unit: 1000,
-            bed_configs: vec![crate::parse::bed::BedConfig {
-                path: std::path::PathBuf::from("/tmp/mismatch.bed"),
-                local_path: Some(std::path::PathBuf::from("/tmp/mismatch.bed")),
-                value_columns: vec![crate::parse::bed::ValueColumn {
-                    label: "gc".to_string(),
-                    index: 3,
-                    value_type: "float".to_string(),
-                    summary_functions: vec![crate::parse::bed::SummaryFunction::Mean],
-                    normalisation: None,
-                }],
-                has_header: false,
-            }],
-            window_specs: vec![],
-        };
+        let bed_ids = HashSet::from(["chr1".to_string()]);
 
-        std::fs::write("/tmp/mismatch.bed", "chr1\t0\t1000\t0.2\n").unwrap();
-
-        let err = validate_bed_sequence_coverage(&seq_features, &bed_cfg).unwrap_err();
+        let err = validate_bed_sequence_coverage(&seq_features, "GCA_test", &bed_ids).unwrap_err();
         assert!(err
             .to_string()
             .contains("BED and sequence report IDs do not match"));

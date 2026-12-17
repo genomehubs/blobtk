@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::io::{copy, BufRead, Cursor, Read};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -911,7 +912,8 @@ impl Accumulator {
 
 #[derive(Clone, Debug)]
 pub struct Feature {
-    pub sequence_id: String,
+    /// Shared across all windows of a sequence; see `intern_sequence_id`.
+    pub sequence_id: Arc<str>,
     pub start: usize,
     pub end: usize,
     pub values: Vec<f64>,
@@ -933,7 +935,25 @@ pub fn set_window_name(
     s
 }
 
+/// Returns the shared `Arc<str>` for `sequence_id`, allocating only the first time it is seen.
+fn intern_sequence_id(sequence_ids: &mut HashMap<String, Arc<str>>, sequence_id: &str) -> Arc<str> {
+    if let Some(id) = sequence_ids.get(sequence_id) {
+        return Arc::clone(id);
+    }
+    let id: Arc<str> = Arc::from(sequence_id);
+    sequence_ids.insert(sequence_id.to_string(), Arc::clone(&id));
+    id
+}
+
 pub fn parse_bed_line(line: &str, value_columns: &[ValueColumn]) -> Result<Feature, error::Error> {
+    parse_bed_line_interned(line, value_columns, &mut HashMap::new())
+}
+
+fn parse_bed_line_interned(
+    line: &str,
+    value_columns: &[ValueColumn],
+    sequence_ids: &mut HashMap<String, Arc<str>>,
+) -> Result<Feature, error::Error> {
     let clean = line.trim_end_matches('\r');
     let fields: Vec<&str> = clean.split('\t').collect();
     if fields.len() < 3 {
@@ -943,7 +963,7 @@ pub fn parse_bed_line(line: &str, value_columns: &[ValueColumn]) -> Result<Featu
         )));
     }
 
-    let sequence_id = fields[0].to_string();
+    let sequence_id = intern_sequence_id(sequence_ids, fields[0]);
     let start = fields[1].parse::<usize>().map_err(|e| {
         error::Error::ParseError(format!(
             "Invalid start position in BED line: {}: {}",
@@ -954,7 +974,7 @@ pub fn parse_bed_line(line: &str, value_columns: &[ValueColumn]) -> Result<Featu
         error::Error::ParseError(format!("Invalid end position in BED line: {}: {}", line, e))
     })?;
 
-    let mut values = Vec::new();
+    let mut values = Vec::with_capacity(value_columns.len());
     for value_column in value_columns {
         if value_column.index >= fields.len() {
             return Err(error::Error::ParseError(format!(
@@ -1007,6 +1027,7 @@ fn fill_per_seq_buffers(
             ))
         })?;
     }
+    let mut sequence_ids: HashMap<String, Arc<str>> = HashMap::new();
     for line in bed_reader.lines() {
         let line = line.map_err(|e| {
             error::Error::ReaderError(format!(
@@ -1015,21 +1036,25 @@ fn fill_per_seq_buffers(
                 e
             ))
         })?;
-        let feature = match parse_bed_line(&line, &bed_config.value_columns) {
-            Ok(f) => f,
-            Err(e) => {
-                return Err(error::Error::ParseError(format!(
-                    "Failed to parse BED file: {}, line: {}: {}",
-                    bed_path.display(),
-                    line,
-                    e
-                )));
+        let feature =
+            match parse_bed_line_interned(&line, &bed_config.value_columns, &mut sequence_ids) {
+                Ok(f) => f,
+                Err(e) => {
+                    return Err(error::Error::ParseError(format!(
+                        "Failed to parse BED file: {}, line: {}: {}",
+                        bed_path.display(),
+                        line,
+                        e
+                    )));
+                }
+            };
+        // Look up by &str first so the sequence key is only allocated for new sequences.
+        match per_seq_buffers.get_mut(feature.sequence_id.as_ref()) {
+            Some(buffer) => buffer.push(feature),
+            None => {
+                per_seq_buffers.insert(feature.sequence_id.to_string(), vec![feature]);
             }
-        };
-        per_seq_buffers
-            .entry(feature.sequence_id.clone())
-            .or_insert_with(Vec::new)
-            .push(feature.clone());
+        }
     }
     Ok(per_seq_buffers)
 }
@@ -1312,48 +1337,88 @@ pub fn parse_bed_files(
     canonical_sequence_lengths: Option<&HashMap<String, usize>>,
 ) -> Result<HashMap<String, FeatureDocument>, error::Error> {
     let mut feature_docs: HashMap<String, FeatureDocument> = HashMap::new();
-
     for bed_config in &config.bed_configs {
-        if let Ok(per_seq_buffers) = read_bed_file(bed_config) {
-            for column in &bed_config.value_columns {
-                if column.is_coverage()
-                    && column.summary_functions.first() != Some(&SummaryFunction::LogMean)
-                {
-                    return Err(error::Error::ParseError(format!(
-                        "coverage column '{}' must use log_mean as its first summary function",
-                        column.label
-                    )));
-                }
-            }
-            // Assembly median depth M per coverage column, from all positive bins of this track.
-            let coverage_medians: Vec<Option<f64>> = bed_config
-                .value_columns
-                .iter()
-                .enumerate()
-                .map(|(index, column)| {
-                    column.is_coverage().then(|| {
-                        coverage_norm::assembly_median_depth(
-                            per_seq_buffers
-                                .values()
-                                .flat_map(|buffer| buffer.iter())
-                                .filter_map(|feature| feature.values.get(index).copied()),
-                        )
-                    })
-                })
-                .collect();
-            // Window log-means for coverage columns, keyed by (column index, window spec index).
-            let mut coverage_windows: HashMap<(usize, usize), Vec<(String, CoverageSummary)>> =
-                HashMap::new();
-            let bin_step = config.lines_per_unit.max(1);
+        let per_seq_buffers = read_bed_file(bed_config)?;
+        add_window_docs_for_track(
+            config,
+            bed_config,
+            per_seq_buffers,
+            canonical_sequence_lengths,
+            &mut feature_docs,
+        )?;
+    }
+    Ok(feature_docs)
+}
 
-            let assembly_stats: Vec<(f64, f64)> = bed_config
-                .value_columns
-                .iter()
-                .enumerate()
-                .map(|(index, column)| {
-                    let values: Vec<f64> = per_seq_buffers
+/// Adds one track's window docs to `feature_docs`. Takes the track's buffers by value so a
+/// caller reading each file once can drop them as soon as this returns.
+pub fn add_window_docs_for_track(
+    config: &MultiBedConfig,
+    bed_config: &BedConfig,
+    per_seq_buffers: HashMap<String, Vec<Feature>>,
+    canonical_sequence_lengths: Option<&HashMap<String, usize>>,
+    feature_docs: &mut HashMap<String, FeatureDocument>,
+) -> Result<(), error::Error> {
+    for column in &bed_config.value_columns {
+        if column.is_coverage()
+            && column.summary_functions.first() != Some(&SummaryFunction::LogMean)
+        {
+            return Err(error::Error::ParseError(format!(
+                "coverage column '{}' must use log_mean as its first summary function",
+                column.label
+            )));
+        }
+    }
+    // Assembly median depth M per coverage column, from all positive bins of this track.
+    let coverage_medians: Vec<Option<f64>> = bed_config
+        .value_columns
+        .iter()
+        .enumerate()
+        .map(|(index, column)| {
+            column.is_coverage().then(|| {
+                coverage_norm::assembly_median_depth(
+                    per_seq_buffers
                         .values()
                         .flat_map(|buffer| buffer.iter())
+                        .filter_map(|feature| feature.values.get(index).copied()),
+                )
+            })
+        })
+        .collect();
+    // Window log-means for coverage columns, keyed by (column index, window spec index).
+    let mut coverage_windows: HashMap<(usize, usize), Vec<(String, CoverageSummary)>> =
+        HashMap::new();
+    let bin_step = config.lines_per_unit.max(1);
+
+    let assembly_stats: Vec<(f64, f64)> = bed_config
+        .value_columns
+        .iter()
+        .enumerate()
+        .map(|(index, column)| {
+            let values: Vec<f64> = per_seq_buffers
+                .values()
+                .flat_map(|buffer| buffer.iter())
+                .flat_map(|feature| feature.values.get(index).copied())
+                .collect();
+            column
+                .normalisation
+                .as_ref()
+                .map_or((0.0, 0.0), |normalisation| {
+                    normalisation_stats_for_config(&values, normalisation)
+                })
+        })
+        .collect();
+
+    let sequence_stats: HashMap<String, Vec<(f64, f64)>> = per_seq_buffers
+        .iter()
+        .map(|(seq_id, buffer)| {
+            let stats = bed_config
+                .value_columns
+                .iter()
+                .enumerate()
+                .map(|(index, column)| {
+                    let values: Vec<f64> = buffer
+                        .iter()
                         .flat_map(|feature| feature.values.get(index).copied())
                         .collect();
                     column
@@ -1364,282 +1429,241 @@ pub fn parse_bed_files(
                         })
                 })
                 .collect();
+            (seq_id.clone(), stats)
+        })
+        .collect();
 
-            let sequence_stats: HashMap<String, Vec<(f64, f64)>> = per_seq_buffers
-                .iter()
-                .map(|(seq_id, buffer)| {
-                    let stats = bed_config
-                        .value_columns
-                        .iter()
-                        .enumerate()
-                        .map(|(index, column)| {
-                            let values: Vec<f64> = buffer
-                                .iter()
-                                .flat_map(|feature| feature.values.get(index).copied())
-                                .collect();
-                            column
-                                .normalisation
-                                .as_ref()
-                                .map_or((0.0, 0.0), |normalisation| {
-                                    normalisation_stats_for_config(&values, normalisation)
-                                })
-                        })
-                        .collect();
-                    (seq_id.clone(), stats)
-                })
-                .collect();
+    for (seq_id, buffer) in per_seq_buffers {
+        // Use the canonical (sequence-report) length when available so every
+        // bed track and the BUSCO/synteny window assignment agree on the same
+        // window boundaries; otherwise fall back to this track's own extent.
+        let bed_derived_length = buffer.iter().map(|feature| feature.end).max().unwrap_or(0);
+        let sequence_length = canonical_sequence_lengths
+            .and_then(|lengths| lengths.get(&seq_id).copied())
+            .unwrap_or(bed_derived_length);
+        for (spec_index, window_spec) in config.window_specs.iter().enumerate() {
+            let bounds =
+                window_bounds_for_sequence(sequence_length, window_spec, config.lines_per_unit);
+            if bounds.is_empty() {
+                continue;
+            }
 
-            for (seq_id, buffer) in per_seq_buffers {
-                // Use the canonical (sequence-report) length when available so every
-                // bed track and the BUSCO/synteny window assignment agree on the same
-                // window boundaries; otherwise fall back to this track's own extent.
-                let bed_derived_length =
-                    buffer.iter().map(|feature| feature.end).max().unwrap_or(0);
-                let sequence_length = canonical_sequence_lengths
-                    .and_then(|lengths| lengths.get(&seq_id).copied())
-                    .unwrap_or(bed_derived_length);
-                for (spec_index, window_spec) in config.window_specs.iter().enumerate() {
-                    let bounds = window_bounds_for_sequence(
-                        sequence_length,
-                        window_spec,
-                        config.lines_per_unit,
-                    );
-                    if bounds.is_empty() {
+            for (window_start, window_end) in bounds {
+                let mut acc = Accumulator::new(&bed_config.value_columns);
+                let mut saw_overlap = false;
+
+                for feature in &buffer {
+                    if feature.start >= window_end || feature.end <= window_start {
                         continue;
                     }
+                    saw_overlap = true;
+                    acc.start = Some(window_start);
+                    acc.end = Some(window_end);
+                    for (index, &value) in feature.values.iter().enumerate() {
+                        acc.columns[index].add(value);
+                    }
+                }
 
-                    for (window_start, window_end) in bounds {
-                        let mut acc = Accumulator::new(&bed_config.value_columns);
-                        let mut saw_overlap = false;
+                if !saw_overlap {
+                    continue;
+                }
 
-                        for feature in &buffer {
-                            if feature.start >= window_end || feature.end <= window_start {
-                                continue;
-                            }
-                            saw_overlap = true;
-                            acc.start = Some(window_start);
-                            acc.end = Some(window_end);
-                            for (index, &value) in feature.values.iter().enumerate() {
-                                acc.columns[index].add(value);
-                            }
-                        }
+                let window_name = set_window_name(&seq_id, window_start, window_end, window_spec);
+                if !feature_docs.contains_key(&window_name) {
+                    let doc = FeatureDocument::new(
+                        window_name.clone(),
+                        Some(seq_id.clone()),
+                        window_spec.to_string(),
+                        window_start,
+                        window_end,
+                        None,
+                        None,
+                        seq_id.clone(),
+                        sequence_length,
+                        config.accession.clone(),
+                        config.taxon_id.clone(),
+                        Some(config.ancestors.clone()),
+                        None,
+                        None,
+                    );
+                    feature_docs.insert(window_name.clone(), doc);
+                }
 
-                        if !saw_overlap {
-                            continue;
-                        }
-
-                        let window_name =
-                            set_window_name(&seq_id, window_start, window_end, window_spec);
-                        if !feature_docs.contains_key(&window_name) {
-                            let doc = FeatureDocument::new(
-                                window_name.clone(),
-                                Some(seq_id.clone()),
-                                window_spec.to_string(),
-                                window_start,
-                                window_end,
-                                None,
-                                None,
-                                seq_id.clone(),
-                                sequence_length,
-                                config.accession.clone(),
-                                config.taxon_id.clone(),
-                                Some(config.ancestors.clone()),
-                                None,
-                                None,
-                            );
-                            feature_docs.insert(window_name.clone(), doc);
-                        }
-
-                        let doc = feature_docs.get_mut(&window_name).unwrap();
-                        for (index, col) in acc.columns.iter_mut().enumerate() {
-                            let summary = col.finish();
-                            for (fi, sf) in col.summary_functions.iter().enumerate() {
-                                let name = bed_config.value_columns[index].name(fi);
-                                let attribute = NestedAttribute {
-                                    key: name.clone(),
-                                    half_float_value: Some(
-                                        summary.get(sf).copied().unwrap_or(f64::NAN) as f32,
-                                    ),
-                                    ..Default::default()
-                                };
-                                if doc.attributes.is_none() {
-                                    doc.attributes = Some(vec![]);
-                                }
-                                doc.attributes.as_mut().unwrap().push(attribute);
-                            }
-
-                            if bed_config.value_columns[index].is_coverage() {
-                                let log_mean = summary
-                                    .get(&SummaryFunction::LogMean)
-                                    .copied()
-                                    .unwrap_or(f64::NAN);
-                                if !log_mean.is_nan() {
-                                    coverage_windows
-                                        .entry((index, spec_index))
-                                        .or_default()
-                                        .push((
-                                            window_name.clone(),
-                                            CoverageSummary {
-                                                n_bins: (window_end - window_start)
-                                                    .div_ceil(bin_step),
-                                                log_mean,
-                                            },
-                                        ));
-                                }
-                            }
-
-                            if let Some(normalisation) = bed_config.value_columns[index]
-                                .normalisation
-                                .as_ref()
-                                .filter(|n| n.method != NormalisationMethod::Coverage)
-                            {
-                                let primary_summary = bed_config.value_columns[index]
-                                    .summary_functions
-                                    .first()
-                                    .cloned()
-                                    .unwrap_or(SummaryFunction::Mean);
-                                let summary_value =
-                                    summary.get(&primary_summary).copied().unwrap_or(f64::NAN);
-                                if !summary_value.is_nan() {
-                                    let transformed_key = bed_config.value_columns[index]
-                                        .transformed_name()
-                                        .unwrap_or_else(|| {
-                                            format!(
-                                                "{}_zscore",
-                                                bed_config.value_columns[index].label
-                                            )
-                                        });
-                                    let scope_stats = match normalisation.scope {
-                                        NormalisationScope::Assembly => {
-                                            assembly_stats.get(index).copied().unwrap_or((0.0, 0.0))
-                                        }
-                                        NormalisationScope::Sequence => sequence_stats
-                                            .get(&seq_id)
-                                            .and_then(|stats| stats.get(index).copied())
-                                            .unwrap_or((0.0, 0.0)),
-                                    };
-                                    let transformed_value = apply_normalisation(
-                                        summary_value,
-                                        normalisation,
-                                        scope_stats,
-                                    );
-                                    if doc.attributes.is_none() {
-                                        doc.attributes = Some(vec![]);
-                                    }
-                                    doc.attributes.as_mut().unwrap().push(NestedAttribute {
-                                        key: transformed_key,
-                                        half_float_value: Some(transformed_value as f32),
-                                        ..Default::default()
-                                    });
-                                }
-                            }
-                        }
-
-                        let distance_to_telomere_value = distance_to_telomere(
-                            sequence_length,
-                            window_start,
-                            window_end,
-                            DistanceAnchor::Midpoint,
-                        );
-                        let window_flags = window_flags_for_telomere(
-                            sequence_length,
-                            window_start,
-                            window_end,
-                            DistanceAnchor::Midpoint,
-                            window_start == 0,
-                            window_end >= sequence_length,
-                            false,
-                        );
-
-                        let attributes = doc.attributes.as_mut().unwrap();
-                        attributes.push(NestedAttribute {
-                            key: "distance_to_telomere".to_string(),
-                            double_value: Some(distance_to_telomere_value as f64),
+                let doc = feature_docs.get_mut(&window_name).unwrap();
+                for (index, col) in acc.columns.iter_mut().enumerate() {
+                    let summary = col.finish();
+                    for (fi, sf) in col.summary_functions.iter().enumerate() {
+                        let name = bed_config.value_columns[index].name(fi);
+                        let attribute = NestedAttribute {
+                            key: name.clone(),
+                            half_float_value: Some(
+                                summary.get(sf).copied().unwrap_or(f64::NAN) as f32
+                            ),
                             ..Default::default()
-                        });
-                        if !window_flags.is_empty() {
-                            attributes.push(NestedAttribute {
-                                key: "window_flags".to_string(),
-                                keyword_value: Some(super::genomehubs::StringOrVec::Multiple(
-                                    window_flags,
-                                )),
+                        };
+                        if doc.attributes.is_none() {
+                            doc.attributes = Some(vec![]);
+                        }
+                        doc.attributes.as_mut().unwrap().push(attribute);
+                    }
+
+                    if bed_config.value_columns[index].is_coverage() {
+                        let log_mean = summary
+                            .get(&SummaryFunction::LogMean)
+                            .copied()
+                            .unwrap_or(f64::NAN);
+                        if !log_mean.is_nan() {
+                            coverage_windows
+                                .entry((index, spec_index))
+                                .or_default()
+                                .push((
+                                    window_name.clone(),
+                                    CoverageSummary {
+                                        n_bins: (window_end - window_start).div_ceil(bin_step),
+                                        log_mean,
+                                    },
+                                ));
+                        }
+                    }
+
+                    if let Some(normalisation) = bed_config.value_columns[index]
+                        .normalisation
+                        .as_ref()
+                        .filter(|n| n.method != NormalisationMethod::Coverage)
+                    {
+                        let primary_summary = bed_config.value_columns[index]
+                            .summary_functions
+                            .first()
+                            .cloned()
+                            .unwrap_or(SummaryFunction::Mean);
+                        let summary_value =
+                            summary.get(&primary_summary).copied().unwrap_or(f64::NAN);
+                        if !summary_value.is_nan() {
+                            let transformed_key = bed_config.value_columns[index]
+                                .transformed_name()
+                                .unwrap_or_else(|| {
+                                    format!("{}_zscore", bed_config.value_columns[index].label)
+                                });
+                            let scope_stats = match normalisation.scope {
+                                NormalisationScope::Assembly => {
+                                    assembly_stats.get(index).copied().unwrap_or((0.0, 0.0))
+                                }
+                                NormalisationScope::Sequence => sequence_stats
+                                    .get(&seq_id)
+                                    .and_then(|stats| stats.get(index).copied())
+                                    .unwrap_or((0.0, 0.0)),
+                            };
+                            let transformed_value =
+                                apply_normalisation(summary_value, normalisation, scope_stats);
+                            if doc.attributes.is_none() {
+                                doc.attributes = Some(vec![]);
+                            }
+                            doc.attributes.as_mut().unwrap().push(NestedAttribute {
+                                key: transformed_key,
+                                half_float_value: Some(transformed_value as f32),
                                 ..Default::default()
                             });
                         }
-                        attributes.push(NestedAttribute {
-                            key: "assembly_id".to_string(),
-                            keyword_value: Some(super::genomehubs::StringOrVec::Single(
-                                config.accession.clone(),
-                            )),
-                            ..Default::default()
-                        });
-                        attributes.push(NestedAttribute {
-                            key: "taxon_id".to_string(),
-                            keyword_value: Some(super::genomehubs::StringOrVec::Single(
-                                config.taxon_id.clone(),
-                            )),
-                            ..Default::default()
-                        });
-                        attributes.push(NestedAttribute {
-                            key: "sequence_id".to_string(),
-                            keyword_value: Some(super::genomehubs::StringOrVec::Single(
-                                seq_id.clone(),
-                            )),
-                            ..Default::default()
-                        });
                     }
                 }
-            }
 
-            // Second pass: score coverage per track and per window schema, now that every
-            // window's log-mean is known. Adds {label}_relative, {label}_zscore and
-            // is_{label}_outlier to each window that carries the coverage column.
-            for ((index, spec_index), windows) in coverage_windows {
-                let column = &bed_config.value_columns[index];
-                let Some(normalisation) = column.normalisation.as_ref() else {
-                    continue;
-                };
-                let Some(median_depth) = coverage_medians.get(index).copied().flatten() else {
-                    continue;
-                };
-                let length_aware = matches!(
-                    config.window_specs[spec_index],
-                    WindowSpec::Proportion { .. }
+                let distance_to_telomere_value = distance_to_telomere(
+                    sequence_length,
+                    window_start,
+                    window_end,
+                    DistanceAnchor::Midpoint,
                 );
-                let threshold = normalisation
-                    .outlier_threshold
-                    .unwrap_or(DEFAULT_OUTLIER_THRESHOLD);
-                let summaries: Vec<CoverageSummary> =
-                    windows.iter().map(|(_, summary)| *summary).collect();
-                let scores =
-                    coverage_norm::score_windows(&summaries, median_depth, length_aware, threshold);
-                let label = &column.label;
-                for ((window_name, _), score) in windows.iter().zip(scores) {
-                    let Some(doc) = feature_docs.get_mut(window_name) else {
-                        continue;
-                    };
-                    let attributes = doc.attributes.get_or_insert_with(Vec::new);
+                let window_flags = window_flags_for_telomere(
+                    sequence_length,
+                    window_start,
+                    window_end,
+                    DistanceAnchor::Midpoint,
+                    window_start == 0,
+                    window_end >= sequence_length,
+                    false,
+                );
+
+                let attributes = doc.attributes.as_mut().unwrap();
+                attributes.push(NestedAttribute {
+                    key: "distance_to_telomere".to_string(),
+                    double_value: Some(distance_to_telomere_value as f64),
+                    ..Default::default()
+                });
+                if !window_flags.is_empty() {
                     attributes.push(NestedAttribute {
-                        key: format!("{}_relative", label),
-                        half_float_value: Some(score.relative as f32),
-                        ..Default::default()
-                    });
-                    attributes.push(NestedAttribute {
-                        key: format!("{}_zscore", label),
-                        half_float_value: Some(score.zscore as f32),
-                        ..Default::default()
-                    });
-                    attributes.push(NestedAttribute {
-                        key: format!("is_{}_outlier", label),
-                        bool_value: Some(score.is_outlier),
+                        key: "window_flags".to_string(),
+                        keyword_value: Some(super::genomehubs::StringOrVec::Multiple(window_flags)),
                         ..Default::default()
                     });
                 }
+                attributes.push(NestedAttribute {
+                    key: "assembly_id".to_string(),
+                    keyword_value: Some(super::genomehubs::StringOrVec::Single(
+                        config.accession.clone(),
+                    )),
+                    ..Default::default()
+                });
+                attributes.push(NestedAttribute {
+                    key: "taxon_id".to_string(),
+                    keyword_value: Some(super::genomehubs::StringOrVec::Single(
+                        config.taxon_id.clone(),
+                    )),
+                    ..Default::default()
+                });
+                attributes.push(NestedAttribute {
+                    key: "sequence_id".to_string(),
+                    keyword_value: Some(super::genomehubs::StringOrVec::Single(seq_id.clone())),
+                    ..Default::default()
+                });
             }
         }
     }
 
-    Ok(feature_docs)
+    // Second pass: score coverage per track and per window schema, now that every
+    // window's log-mean is known. Adds {label}_relative, {label}_zscore and
+    // is_{label}_outlier to each window that carries the coverage column.
+    for ((index, spec_index), windows) in coverage_windows {
+        let column = &bed_config.value_columns[index];
+        let Some(normalisation) = column.normalisation.as_ref() else {
+            continue;
+        };
+        let Some(median_depth) = coverage_medians.get(index).copied().flatten() else {
+            continue;
+        };
+        let length_aware = matches!(
+            config.window_specs[spec_index],
+            WindowSpec::Proportion { .. }
+        );
+        let threshold = normalisation
+            .outlier_threshold
+            .unwrap_or(DEFAULT_OUTLIER_THRESHOLD);
+        let summaries: Vec<CoverageSummary> = windows.iter().map(|(_, summary)| *summary).collect();
+        let scores =
+            coverage_norm::score_windows(&summaries, median_depth, length_aware, threshold);
+        let label = &column.label;
+        for ((window_name, _), score) in windows.iter().zip(scores) {
+            let Some(doc) = feature_docs.get_mut(window_name) else {
+                continue;
+            };
+            let attributes = doc.attributes.get_or_insert_with(Vec::new);
+            attributes.push(NestedAttribute {
+                key: format!("{}_relative", label),
+                half_float_value: Some(score.relative as f32),
+                ..Default::default()
+            });
+            attributes.push(NestedAttribute {
+                key: format!("{}_zscore", label),
+                half_float_value: Some(score.zscore as f32),
+                ..Default::default()
+            });
+            attributes.push(NestedAttribute {
+                key: format!("is_{}_outlier", label),
+                bool_value: Some(score.is_outlier),
+                ..Default::default()
+            });
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1675,7 +1699,7 @@ mod tests {
         ];
         let line = "chr1\t100\t200\t1.23\t4";
         let feature = parse_bed_line(line, &value_columns).unwrap();
-        assert_eq!(feature.sequence_id, "chr1");
+        assert_eq!(feature.sequence_id.as_ref(), "chr1");
         assert_eq!(feature.start, 100);
         assert_eq!(feature.end, 200);
         assert_eq!(feature.values, vec![1.23, 4.0]);
