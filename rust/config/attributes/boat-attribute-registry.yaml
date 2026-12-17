@@ -156,7 +156,7 @@ attributes:
     type: float
     status: active
     destination: nested
-    pattern: "^(at|gc)_skew(_zscore)?$|^cpg(_zscore)?$|^(nucShannon|shannon_entropy)(_zscore)?$"
+    pattern: "^((at|gc)_skew|cpg|(di|tri|tetra)?nucshannon|shannon_entropy)(_zscore|_rz)?$"
   group_set_id:
     display_name: Group Set ID
     display_group: synteny
@@ -524,6 +524,42 @@ attributes:
     display_level: 1
     description: Variance of the proportion of ambiguous 'N' bases in the sequence or feature, expressed as a proportion in the range 0-1.
     type: float
+    source: derived
+    status: active
+    destination: nested
+  coverage:
+    display_name: Coverage
+    display_group: summary
+    display_level: 1
+    description: Log-mean depth of coverage for the feature or window, computed as the mean of log2(depth+1) over the bins and expressed in log2 units.
+    type: float
+    source: derived
+    status: active
+    destination: nested
+  coverage_relative:
+    display_name: Coverage relative
+    display_group: summary
+    display_level: 1
+    description: Coverage depth relative to the assembly median depth, expressed as a ratio where 1.0 is the median.
+    type: float
+    source: derived
+    status: active
+    destination: nested
+  coverage_zscore:
+    display_name: Coverage z-score
+    display_group: summary
+    display_level: 1
+    description: Assembly-local coverage robust z-score computed from the median and MAD of the window log-mean distribution, length-corrected for proportional windows.
+    type: half_float
+    source: derived
+    status: active
+    destination: nested
+  is_coverage_outlier:
+    display_name: Coverage outlier
+    display_group: summary
+    display_level: 1
+    description: True when coverage relative depth reaches the outlier threshold (default 2.0). Windows are also flagged when the coverage z-score reaches 5.
+    type: boolean
     source: derived
     status: active
     destination: nested

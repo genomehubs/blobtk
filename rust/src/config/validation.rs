@@ -128,6 +128,7 @@ pub fn validate_staged_import_config(staged: &StagedImportConfig) -> Result<(), 
             crate::parse::bed::WindowSpec::Proportion {
                 proportion,
                 min_size,
+                ..
             } => {
                 if *proportion <= 0.0 {
                     return Err(anyhow::anyhow!(

@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::coverage_norm::{self, CoverageSummary, DEFAULT_OUTLIER_THRESHOLD};
 use crate::error;
 use crate::index::es::models::documents::FeatureDocument;
 use crate::index::es::models::nested_documents::NestedAttribute;
@@ -25,6 +26,10 @@ pub enum SummaryFunction {
     Median,
     Mode,
     StdDev,
+    /// Mean of `log2(value + 1)`, returned in log2 units. Used for depth-like
+    /// values, where the arithmetic mean is dominated by high-depth bins.
+    #[serde(alias = "log_mean")]
+    LogMean,
     #[serde(alias = "subwindow_variance")]
     SubWindowVariance {
         size: usize,
@@ -44,6 +49,17 @@ impl SummaryFunction {
                     return f64::NAN;
                 }
                 data.iter().sum::<f64>() / data.len() as f64
+            },
+            SummaryFunction::LogMean => |data| {
+                let logs: Vec<f64> = data
+                    .iter()
+                    .filter(|v| !v.is_nan())
+                    .map(|v| (v + 1.0).log2())
+                    .collect();
+                if logs.is_empty() {
+                    return f64::NAN;
+                }
+                logs.iter().sum::<f64>() / logs.len() as f64
             },
             SummaryFunction::Median => |data| {
                 if data.is_empty() {
@@ -146,6 +162,7 @@ impl SummaryFunction {
             SummaryFunction::Max => "max".to_string(),
             SummaryFunction::Sum => "sum".to_string(),
             SummaryFunction::Mean => "mean".to_string(),
+            SummaryFunction::LogMean => "log_mean".to_string(),
             SummaryFunction::Median => "median".to_string(),
             SummaryFunction::Mode => "mode".to_string(),
             SummaryFunction::StdDev => "stddev".to_string(),
@@ -175,6 +192,10 @@ pub enum NormalisationMethod {
         alias = "rlog2z"
     )]
     RobustLog2Zscore,
+    /// Import-time coverage scoring (log-mean depth, relative depth, robust z-score).
+    /// See `coverage_norm` and `coverage-normalisation-specification.md`.
+    #[serde(alias = "log_mean_coverage")]
+    Coverage,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -216,6 +237,9 @@ pub struct NormalisationConfig {
     pub statistic: NormalisationStatistic,
     #[serde(default)]
     pub scope: NormalisationScope,
+    /// Fold change over the assembly median depth that flags a coverage window (`method: coverage` only).
+    #[serde(default)]
+    pub outlier_threshold: Option<f64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -230,6 +254,12 @@ pub struct ValueColumn {
 }
 
 impl ValueColumn {
+    pub fn is_coverage(&self) -> bool {
+        self.normalisation
+            .as_ref()
+            .is_some_and(|n| n.method == NormalisationMethod::Coverage)
+    }
+
     pub fn name(&self, index: usize) -> String {
         if index == 0 {
             self.label.clone()
@@ -247,6 +277,7 @@ impl ValueColumn {
             NormalisationMethod::MinMax => Some(format!("{}_minmax", self.label)),
             NormalisationMethod::Log2FoldChange => Some(format!("{}_l2fc", self.label)),
             NormalisationMethod::RobustLog2Zscore => Some(format!("{}_rlz", self.label)),
+            NormalisationMethod::Coverage => Some(format!("{}_relative", self.label)),
         }
     }
 }
@@ -290,6 +321,10 @@ pub enum WindowSpec {
         proportion: f64,
         #[serde(default)]
         min_size: Option<usize>,
+        /// Central-window size bounds for ends-inward partitioning, as a fraction
+        /// of the target size. Defaults to 0.67..1.33 when unset.
+        #[serde(default)]
+        remnant_bounds: Option<RemnantBoundsConfig>,
     },
 }
 
@@ -321,6 +356,7 @@ impl WindowSpec {
             WindowSpec::Proportion {
                 proportion,
                 min_size: _,
+                remnant_bounds: _,
             } => {
                 let s = format!("win-{:.2}", proportion);
                 s
@@ -348,6 +384,7 @@ pub fn window_spec_cache_key(window_spec: &WindowSpec) -> String {
         WindowSpec::Proportion {
             proportion,
             min_size,
+            remnant_bounds: _,
         } => {
             format!("proportion:{}:{:?}", proportion, min_size)
         }
@@ -614,6 +651,7 @@ pub fn window_bounds_for_sequence(
         WindowSpec::Proportion {
             proportion,
             min_size,
+            remnant_bounds,
         } => {
             if *proportion <= 0.0 {
                 return Vec::new();
@@ -632,24 +670,13 @@ pub fn window_bounds_for_sequence(
                 .ceil() as usize)
                 .max(minimum_step_size)
                 .max(1);
-            let num_windows = if target_step_size >= total_steps {
-                1
-            } else {
-                ((total_steps as f64 / target_step_size as f64).ceil() as usize).max(1)
-            };
-
-            let mut ranges = Vec::with_capacity(num_windows);
-            let mut start_step = 0usize;
-            for idx in 0..num_windows {
-                let end_step = if idx + 1 == num_windows {
-                    total_steps
-                } else {
-                    (((idx + 1) * target_step_size).min(total_steps)).max(start_step)
-                };
-                ranges.push((start_step, end_step));
-                start_step = end_step;
-            }
-            ranges
+            // Ends-inward partitioning (as for Size + Centered) so remnant bins fall in
+            // the central windows rather than forming a short window at one end.
+            let (min_fraction, max_fraction) = remnant_bounds
+                .as_ref()
+                .map(|bounds| (bounds.min_fraction, bounds.max_fraction))
+                .unwrap_or((0.67, 1.33));
+            ends_inward_step_windows(total_steps, target_step_size, min_fraction, max_fraction)
         }
     };
 
@@ -820,7 +847,10 @@ impl AccumulatorColumn {
                     SummaryFunction::Mean => {
                         result.insert(SummaryFunction::Mean, self.sum / self.count as f64)
                     }
-                    SummaryFunction::Median | SummaryFunction::Mode | SummaryFunction::StdDev => {
+                    SummaryFunction::Median
+                    | SummaryFunction::Mode
+                    | SummaryFunction::StdDev
+                    | SummaryFunction::LogMean => {
                         if let Some(ref vals) = self.values {
                             let value = func.compute(vals);
                             result.insert(func.clone(), value)
@@ -1178,6 +1208,8 @@ pub(crate) fn apply_normalisation(
                 (transformed_value - from.0) / from.1
             }
         }
+        // Coverage columns are scored by `coverage_norm` in a dedicated pass, not per bin.
+        NormalisationMethod::Coverage => transformed_value,
     }
 }
 
@@ -1283,6 +1315,37 @@ pub fn parse_bed_files(
 
     for bed_config in &config.bed_configs {
         if let Ok(per_seq_buffers) = read_bed_file(bed_config) {
+            for column in &bed_config.value_columns {
+                if column.is_coverage()
+                    && column.summary_functions.first() != Some(&SummaryFunction::LogMean)
+                {
+                    return Err(error::Error::ParseError(format!(
+                        "coverage column '{}' must use log_mean as its first summary function",
+                        column.label
+                    )));
+                }
+            }
+            // Assembly median depth M per coverage column, from all positive bins of this track.
+            let coverage_medians: Vec<Option<f64>> = bed_config
+                .value_columns
+                .iter()
+                .enumerate()
+                .map(|(index, column)| {
+                    column.is_coverage().then(|| {
+                        coverage_norm::assembly_median_depth(
+                            per_seq_buffers
+                                .values()
+                                .flat_map(|buffer| buffer.iter())
+                                .filter_map(|feature| feature.values.get(index).copied()),
+                        )
+                    })
+                })
+                .collect();
+            // Window log-means for coverage columns, keyed by (column index, window spec index).
+            let mut coverage_windows: HashMap<(usize, usize), Vec<(String, CoverageSummary)>> =
+                HashMap::new();
+            let bin_step = config.lines_per_unit.max(1);
+
             let assembly_stats: Vec<(f64, f64)> = bed_config
                 .value_columns
                 .iter()
@@ -1335,7 +1398,7 @@ pub fn parse_bed_files(
                 let sequence_length = canonical_sequence_lengths
                     .and_then(|lengths| lengths.get(&seq_id).copied())
                     .unwrap_or(bed_derived_length);
-                for window_spec in config.window_specs.iter() {
+                for (spec_index, window_spec) in config.window_specs.iter().enumerate() {
                     let bounds = window_bounds_for_sequence(
                         sequence_length,
                         window_spec,
@@ -1405,8 +1468,30 @@ pub fn parse_bed_files(
                                 doc.attributes.as_mut().unwrap().push(attribute);
                             }
 
-                            if let Some(normalisation) =
-                                &bed_config.value_columns[index].normalisation
+                            if bed_config.value_columns[index].is_coverage() {
+                                let log_mean = summary
+                                    .get(&SummaryFunction::LogMean)
+                                    .copied()
+                                    .unwrap_or(f64::NAN);
+                                if !log_mean.is_nan() {
+                                    coverage_windows
+                                        .entry((index, spec_index))
+                                        .or_default()
+                                        .push((
+                                            window_name.clone(),
+                                            CoverageSummary {
+                                                n_bins: (window_end - window_start)
+                                                    .div_ceil(bin_step),
+                                                log_mean,
+                                            },
+                                        ));
+                                }
+                            }
+
+                            if let Some(normalisation) = bed_config.value_columns[index]
+                                .normalisation
+                                .as_ref()
+                                .filter(|n| n.method != NormalisationMethod::Coverage)
                             {
                                 let primary_summary = bed_config.value_columns[index]
                                     .summary_functions
@@ -1505,6 +1590,52 @@ pub fn parse_bed_files(
                     }
                 }
             }
+
+            // Second pass: score coverage per track and per window schema, now that every
+            // window's log-mean is known. Adds {label}_relative, {label}_zscore and
+            // is_{label}_outlier to each window that carries the coverage column.
+            for ((index, spec_index), windows) in coverage_windows {
+                let column = &bed_config.value_columns[index];
+                let Some(normalisation) = column.normalisation.as_ref() else {
+                    continue;
+                };
+                let Some(median_depth) = coverage_medians.get(index).copied().flatten() else {
+                    continue;
+                };
+                let length_aware = matches!(
+                    config.window_specs[spec_index],
+                    WindowSpec::Proportion { .. }
+                );
+                let threshold = normalisation
+                    .outlier_threshold
+                    .unwrap_or(DEFAULT_OUTLIER_THRESHOLD);
+                let summaries: Vec<CoverageSummary> =
+                    windows.iter().map(|(_, summary)| *summary).collect();
+                let scores =
+                    coverage_norm::score_windows(&summaries, median_depth, length_aware, threshold);
+                let label = &column.label;
+                for ((window_name, _), score) in windows.iter().zip(scores) {
+                    let Some(doc) = feature_docs.get_mut(window_name) else {
+                        continue;
+                    };
+                    let attributes = doc.attributes.get_or_insert_with(Vec::new);
+                    attributes.push(NestedAttribute {
+                        key: format!("{}_relative", label),
+                        half_float_value: Some(score.relative as f32),
+                        ..Default::default()
+                    });
+                    attributes.push(NestedAttribute {
+                        key: format!("{}_zscore", label),
+                        half_float_value: Some(score.zscore as f32),
+                        ..Default::default()
+                    });
+                    attributes.push(NestedAttribute {
+                        key: format!("is_{}_outlier", label),
+                        bool_value: Some(score.is_outlier),
+                        ..Default::default()
+                    });
+                }
+            }
         }
     }
 
@@ -1514,6 +1645,15 @@ pub fn parse_bed_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn log_mean_summary_accepts_generator_spelling() {
+        let from_generator: SummaryFunction =
+            serde_json::from_str(r#"{"name":"log_mean"}"#).unwrap();
+        let canonical: SummaryFunction = serde_json::from_str(r#"{"name":"logmean"}"#).unwrap();
+        assert_eq!(from_generator, SummaryFunction::LogMean);
+        assert_eq!(canonical, SummaryFunction::LogMean);
+    }
 
     #[test]
     fn test_parse_bed_line() {
@@ -1547,6 +1687,7 @@ mod tests {
             method: NormalisationMethod::Zscore,
             statistic: NormalisationStatistic::MeanStd,
             scope: NormalisationScope::Assembly,
+            outlier_threshold: None,
         };
 
         let value = 0.8;
@@ -1562,6 +1703,7 @@ mod tests {
             method: NormalisationMethod::RobustZscore,
             statistic: NormalisationStatistic::MedianMad,
             scope: NormalisationScope::Assembly,
+            outlier_threshold: None,
         };
 
         let value = 5.0;
@@ -1577,6 +1719,7 @@ mod tests {
             method: NormalisationMethod::MinMax,
             statistic: NormalisationStatistic::MinMax,
             scope: NormalisationScope::Assembly,
+            outlier_threshold: None,
         };
 
         let value = 0.4;
@@ -1638,6 +1781,7 @@ mod tests {
             method: NormalisationMethod::Log2FoldChange,
             statistic: NormalisationStatistic::MeanStd,
             scope: NormalisationScope::Assembly,
+            outlier_threshold: None,
         };
 
         let value = 7.0;
@@ -1653,6 +1797,7 @@ mod tests {
             method: NormalisationMethod::RobustLog2Zscore,
             statistic: NormalisationStatistic::MedianMad,
             scope: NormalisationScope::Assembly,
+            outlier_threshold: None,
         };
 
         let value = 7.0;
@@ -1798,6 +1943,7 @@ mod tests {
             &WindowSpec::Proportion {
                 proportion: 0.1,
                 min_size: Some(100_000),
+                remnant_bounds: None,
             },
             1_000,
         );
@@ -1827,6 +1973,7 @@ mod tests {
             &WindowSpec::Proportion {
                 proportion: 0.25,
                 min_size: Some(4_000),
+                remnant_bounds: None,
             },
             1_000,
         );
@@ -1862,6 +2009,7 @@ mod tests {
             WindowSpec::Proportion {
                 proportion: 0.1,
                 min_size: Some(100_000),
+                remnant_bounds: None,
             },
         ];
 
@@ -1924,6 +2072,72 @@ mod tests {
     }
 
     #[test]
+    fn test_parse_bed_files_emits_coverage_outlier_flags() {
+        let tmp = std::env::temp_dir().join("blobtk_bed_coverage_outlier_regression.bed");
+        std::fs::write(
+            &tmp,
+            "chr1\t0\t1000\t1\nchr1\t1000\t2000\t1\nchr1\t2000\t3000\t1\nchr1\t3000\t4000\t20\n",
+        )
+        .unwrap();
+
+        let cfg = MultiBedConfig {
+            accession: "GCA_test".to_string(),
+            taxon_id: "123".to_string(),
+            ancestors: vec!["1".to_string(), "2".to_string()],
+            lines_per_unit: 1000,
+            bed_configs: vec![BedConfig {
+                path: tmp,
+                local_path: None,
+                value_columns: vec![ValueColumn {
+                    label: "coverage".to_string(),
+                    index: 3,
+                    value_type: "float".to_string(),
+                    summary_functions: vec![SummaryFunction::LogMean],
+                    normalisation: Some(NormalisationConfig {
+                        method: NormalisationMethod::Coverage,
+                        statistic: NormalisationStatistic::MeanStd,
+                        scope: NormalisationScope::Assembly,
+                        outlier_threshold: None,
+                    }),
+                }],
+                has_header: false,
+            }],
+            window_specs: vec![WindowSpec::Size {
+                size: 1000,
+                remnant_policy: RemnantPolicy::Trailing,
+                remnant_bounds: None,
+            }],
+        };
+
+        let docs = parse_bed_files(&cfg, None).unwrap();
+        let windows: Vec<&FeatureDocument> = docs
+            .values()
+            .filter(|doc| doc.sequence_id == "chr1" && doc.primary_type.starts_with("win"))
+            .collect();
+        assert_eq!(windows.len(), 4);
+
+        let attr = |doc: &FeatureDocument, key: &str| {
+            doc.attributes
+                .iter()
+                .flatten()
+                .find(|a| a.key == key)
+                .cloned()
+                .unwrap_or_else(|| panic!("missing attribute {key}"))
+        };
+        for doc in &windows {
+            attr(doc, "coverage_relative");
+            attr(doc, "coverage_zscore");
+        }
+
+        let flagged: Vec<usize> = windows
+            .iter()
+            .filter(|doc| attr(doc, "is_coverage_outlier").bool_value == Some(true))
+            .map(|doc| doc.start)
+            .collect();
+        assert_eq!(flagged, vec![3000]);
+    }
+
+    #[test]
     fn test_parse_bed_files_respects_sequence_scoped_normalisation() {
         let tmp = std::env::temp_dir().join("blobtk_bed_sequence_scope_regression.bed");
         std::fs::write(
@@ -1949,6 +2163,7 @@ mod tests {
                         method: NormalisationMethod::Zscore,
                         statistic: NormalisationStatistic::MeanStd,
                         scope: NormalisationScope::Sequence,
+                        outlier_threshold: None,
                     }),
                 }],
                 has_header: false,
@@ -2088,6 +2303,7 @@ mod tests {
                 WindowSpec::Proportion {
                     proportion: 0.1,
                     min_size: None,
+                    remnant_bounds: None,
                 },
             ],
         };
@@ -2208,6 +2424,7 @@ mod tests {
             window_specs: vec![WindowSpec::Proportion {
                 proportion: 0.5,
                 min_size: None,
+                remnant_bounds: None,
             }],
         };
 

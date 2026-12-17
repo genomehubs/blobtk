@@ -139,7 +139,7 @@ impl FeatureDocument {
             0.0
         };
         let feature_types = feature_type_aliases(&primary_type);
-        let registry = AttributeRegistry::load_default().ok();
+        let registry = AttributeRegistry::default_cached();
         let should_store_nested = |key: &str| {
             registry
                 .as_ref()
@@ -324,7 +324,7 @@ impl BuildDocument for FeatureDocument {
         &mut self,
         attribute: super::nested_documents::NestedAttribute,
     ) -> Result<(), EsError> {
-        let registry = AttributeRegistry::load_default().ok();
+        let registry = AttributeRegistry::default_cached();
         let key = attribute.key.clone();
         let is_nested = registry
             .as_ref()

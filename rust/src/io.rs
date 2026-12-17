@@ -414,7 +414,7 @@ pub fn file_reader(path: PathBuf) -> io::Result<Box<dyn BufRead>> {
                 }
                 // Re-open for actual reading
                 let file = File::open(&path)?;
-                Ok(Box::new(BufReader::new(GzDecoder::new(file))))
+                Ok(Box::new(BufReader::new(MultiGzDecoder::new(file))))
             }
             Err(_) => {
                 // Try unzipped file
@@ -496,4 +496,30 @@ pub fn append_to_path(p: &PathBuf, s: &str) -> PathBuf {
     let mut p = p.clone().into_os_string();
     p.push(s);
     p.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_reader_reads_every_gzip_member() {
+        let path = std::env::temp_dir().join("blobtk_multi_member_gzip_regression.bedGraph.gz");
+        let mut bytes = Vec::new();
+        for line in ["chr1\t0\t1000\t1\n", "chr2\t0\t1000\t2\n"] {
+            let mut encoder = write::GzEncoder::new(Vec::new(), Compression::default());
+            encoder.write_all(line.as_bytes()).unwrap();
+            bytes.extend(encoder.finish().unwrap());
+        }
+        std::fs::write(&path, bytes).unwrap();
+
+        let mut contents = String::new();
+        file_reader(path.clone())
+            .unwrap()
+            .read_to_string(&mut contents)
+            .unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        assert_eq!(contents, "chr1\t0\t1000\t1\nchr2\t0\t1000\t2\n");
+    }
 }

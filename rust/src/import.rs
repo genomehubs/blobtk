@@ -1144,6 +1144,33 @@ fn attach_rich_window_group_and_transition_metrics_to_attributes(
     }
 }
 
+/// Sequence-level coverage: `coverage_relative` and `is_coverage_outlier` only, with no z-score.
+/// The sequence log-mean is already the bin-weighted mean, so it uses the same depth ratio as windows.
+fn push_sequence_coverage_attrs(
+    attrs: &mut Vec<NestedAttribute>,
+    label: &str,
+    log_mean: f64,
+    median_depth: f64,
+    outlier_threshold: Option<f64>,
+) {
+    let relative = crate::parse::coverage_norm::relative_depth(log_mean, median_depth);
+    if !relative.is_finite() {
+        return;
+    }
+    let threshold =
+        outlier_threshold.unwrap_or(crate::parse::coverage_norm::DEFAULT_OUTLIER_THRESHOLD);
+    attrs.push(NestedAttribute {
+        key: format!("{}_relative", label),
+        half_float_value: Some(relative as f32),
+        ..Default::default()
+    });
+    attrs.push(NestedAttribute {
+        key: format!("is_{}_outlier", label),
+        bool_value: Some(relative >= threshold),
+        ..Default::default()
+    });
+}
+
 fn attach_bed_summary_metrics_to_sequences(
     state: &mut ImportState,
     bed_cfg: &MultiBedConfig,
@@ -1152,6 +1179,22 @@ fn attach_bed_summary_metrics_to_sequences(
 
     for bed_config in &bed_cfg.bed_configs {
         let per_seq_buffers = crate::parse::bed::read_bed_file(bed_config)?;
+        // Assembly median depth M per coverage column, shared with the window scoring.
+        let coverage_medians: Vec<Option<f64>> = bed_config
+            .value_columns
+            .iter()
+            .enumerate()
+            .map(|(index, column)| {
+                column.is_coverage().then(|| {
+                    crate::parse::coverage_norm::assembly_median_depth(
+                        per_seq_buffers
+                            .values()
+                            .flat_map(|buffer| buffer.iter())
+                            .filter_map(|feature| feature.values.get(index).copied()),
+                    )
+                })
+            })
+            .collect();
         let assembly_stats: Vec<(f64, f64)> = bed_config
             .value_columns
             .iter()
@@ -1205,7 +1248,21 @@ fn attach_bed_summary_metrics_to_sequences(
                     });
                 }
 
-                if let Some(normalisation) = &column.normalisation {
+                if column.is_coverage() {
+                    let threshold = column
+                        .normalisation
+                        .as_ref()
+                        .and_then(|n| n.outlier_threshold);
+                    if let Some(median_depth) = coverage_medians.get(index).copied().flatten() {
+                        push_sequence_coverage_attrs(
+                            seq_attrs,
+                            &column.label,
+                            summary_value,
+                            median_depth,
+                            threshold,
+                        );
+                    }
+                } else if let Some(normalisation) = &column.normalisation {
                     let transformed_key = column
                         .transformed_name()
                         .unwrap_or_else(|| format!("{}_zscore", column.label));
@@ -1481,14 +1538,22 @@ fn create_attribute_docs_from_features(
     })?;
     let mut attribute_docs = Vec::new();
     let mut keys = Vec::new();
+    // Identical attribute documents merge to a no-op in the cache, so only one
+    // copy per distinct document needs to be built and synced. Keys are
+    // collected from the same unique set, which keeps the guard unchanged.
+    let mut seen_docs: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     for feature in features {
         if let Some(attrs) = &feature.attributes {
             for attr in attrs {
-                keys.push(attr.key.clone());
                 let overrides =
                     crate::index::es::models::attribute_builder::feature_attribute_overrides(attr);
-                attribute_docs.push(build_attribute_document(attr, Some(&overrides)));
+                let doc = build_attribute_document(attr, Some(&overrides));
+                let fingerprint = serde_json::to_string(&doc)?;
+                if seen_docs.insert(fingerprint) {
+                    keys.push(attr.key.clone());
+                    attribute_docs.push(doc);
+                }
             }
         }
     }
@@ -1749,6 +1814,21 @@ mod tests {
     use crate::index::es::models::nested_documents::NestedAttribute;
     use std::io::{Read, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn sequence_coverage_emits_relative_and_outlier_without_zscore() {
+        let mut attrs = Vec::new();
+        // log2(3 + 1) = 2 gives relative depth (4 - 1) / 1.0 = 3.0, above the default 2x threshold.
+        push_sequence_coverage_attrs(&mut attrs, "coverage", 2.0, 1.0, None);
+        let keys: Vec<&str> = attrs.iter().map(|a| a.key.as_str()).collect();
+        assert_eq!(keys, vec!["coverage_relative", "is_coverage_outlier"]);
+        assert_eq!(attrs[0].half_float_value, Some(3.0));
+        assert_eq!(attrs[1].bool_value, Some(true));
+
+        let mut below = Vec::new();
+        push_sequence_coverage_attrs(&mut below, "coverage", 1.0, 1.0, Some(4.0));
+        assert_eq!(below[1].bool_value, Some(false));
+    }
 
     #[test]
     fn import_options_allow_clear_feature_data_flag() {

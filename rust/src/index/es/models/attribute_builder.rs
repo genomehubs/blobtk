@@ -73,7 +73,7 @@ pub fn feature_attribute_overrides(attr: &NestedAttribute) -> AttributeDocOverri
 }
 
 fn apply_registry_metadata(doc: &mut AttributeDocument, key: &str) {
-    let Ok(registry) = AttributeRegistry::load_default() else {
+    let Some(registry) = AttributeRegistry::default_cached() else {
         return;
     };
     let Some(entry) = registry.lookup(key) else {

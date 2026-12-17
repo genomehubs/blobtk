@@ -87,6 +87,16 @@ impl AttributeRegistry {
         Err("No default attribute registry found".into())
     }
 
+    /// Process-wide cached copy of [`Self::load_default`]. The registry is read once,
+    /// since it is consulted per feature and per attribute during import.
+    pub fn default_cached() -> Option<&'static AttributeRegistry> {
+        static DEFAULT_REGISTRY: std::sync::OnceLock<Option<AttributeRegistry>> =
+            std::sync::OnceLock::new();
+        DEFAULT_REGISTRY
+            .get_or_init(|| Self::load_default().ok())
+            .as_ref()
+    }
+
     pub fn lookup(&self, key: &str) -> Option<&AttributeRegistryEntry> {
         self.attributes.get(key)
     }

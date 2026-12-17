@@ -73,6 +73,9 @@ pub struct ElasticsearchClient {
     pub username: Option<String>,
     pub password: Option<String>,
     pub index_suffix: Option<String>,
+    /// Shared HTTP client so bulk requests reuse connections rather than
+    /// building a new client (and connection pool) per chunk.
+    http: reqwest::blocking::Client,
 }
 
 impl ElasticsearchClient {
@@ -82,6 +85,7 @@ impl ElasticsearchClient {
             username,
             password,
             index_suffix: None,
+            http: reqwest::blocking::Client::new(),
         }
     }
 
@@ -192,6 +196,7 @@ impl ElasticsearchClient {
         let minimum = minimum_status.to_ascii_lowercase();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         let client = reqwest::blocking::Client::new();
+        let mut last_status = String::from("unknown");
 
         loop {
             let response = client
@@ -211,6 +216,7 @@ impl ElasticsearchClient {
                     .and_then(|v| v.as_str())
                     .unwrap_or("unknown");
                 eprintln!("  ES status for {}: {}", index_name, status);
+                last_status = status.to_string();
 
                 if matches!(status.to_ascii_lowercase().as_str(), "green" | "yellow")
                     && matches!(minimum.as_str(), "green" | "yellow")
@@ -242,8 +248,10 @@ impl ElasticsearchClient {
 
             if std::time::Instant::now() >= deadline {
                 return Err(EsError::ApiError(format!(
-                    "Timed out waiting for index {} to reach status {}",
-                    index_name, minimum_status
+                    "Timed out waiting for index {} to reach status {} (last status: {}). \
+                     A red index usually means its shards cannot be allocated, e.g. disk above the \
+                     watermark; check GET _cluster/allocation/explain",
+                    index_name, minimum_status, last_status
                 )));
             }
 
@@ -438,7 +446,7 @@ impl ElasticsearchClient {
         // keep batches modest to avoid request timeouts on busy clusters
         let batch_size = 1000;
         for chunk in documents.chunks(batch_size) {
-            self.index_documents_chunk(index_prefix, chunk.to_vec())?;
+            self.index_documents_chunk(index_prefix, chunk)?;
         }
         Ok(())
     }
@@ -446,7 +454,7 @@ impl ElasticsearchClient {
     fn index_documents_chunk(
         &self,
         index_prefix: &str,
-        documents: Vec<Document>,
+        documents: &[Document],
     ) -> Result<(), EsError> {
         let index_name = self.resolve_index_name(index_prefix)?;
         let request_url = format!("{}/{}/_bulk", self.cluster_url, index_name);
@@ -471,8 +479,8 @@ impl ElasticsearchClient {
             bulk_request_body.push_str(&format!("{}\n{}\n", action_str, document_str));
         }
         // send the request using the reqwest crate and handle the response
-        let client = reqwest::blocking::Client::new();
-        let response = client
+        let response = self
+            .http
             .post(&request_url)
             .header("Content-Type", "application/json")
             .body(bulk_request_body)

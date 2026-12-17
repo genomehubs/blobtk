@@ -14,6 +14,9 @@ pub mod bed;
 /// Functions for parsing BUSCO full table files and extracting relevant information for indexing into Elasticsearch.
 pub mod busco;
 
+/// Functions for import-time coverage normalisation (log-mean depth, relative depth, robust z-score).
+pub mod coverage_norm;
+
 /// Functions for name lookup.
 pub mod lookup;
 
