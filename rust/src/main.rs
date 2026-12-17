@@ -1,7 +1,5 @@
 use std::process;
 
-use anyhow;
-
 use blobtk::cli;
 use blobtk::create;
 use blobtk::depth;

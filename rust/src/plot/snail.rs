@@ -1880,19 +1880,17 @@ fn busco_plot(
     let range = [-PI / 2.0, PI * 1.5];
     let has_ref_busco = ref_snail_stats
         .as_ref()
-        .map_or(false, |ref_stats| ref_stats.busco_total() >= 1);
+        .is_some_and(|ref_stats| ref_stats.busco_total() >= 1);
     let inner_radius = if has_ref_busco {
         if as_badge {
             31.0
         } else {
             27.0
         }
+    } else if as_badge {
+        23.0
     } else {
-        if as_badge {
-            23.0
-        } else {
-            20.0
-        }
+        20.0
     };
     let outer_radius = if as_badge { 69.0 } else { 60.0 };
     let comp_arc_data = arc_path(

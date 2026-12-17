@@ -47,30 +47,28 @@ impl<R: Read> Read for ProgressRead<R> {
                             let pos = pb.position();
                             pb.finish();
                             if let Some(lbl) = &self.label {
-                                let _ = eprintln!("Downloaded {} bytes from {}", pos, lbl);
+                                eprintln!("Downloaded {} bytes from {}", pos, lbl);
                             } else {
-                                let _ = eprintln!("Downloaded {} bytes", pos);
+                                eprintln!("Downloaded {} bytes", pos);
                             }
                             self.finished = true;
                         }
                     }
                 }
             }
-        } else {
-            if let Some(pb) = &self.pb {
-                if !self.finished {
-                    // Replace the progress bar with a final message so the
-                    // completed report is preserved and not overwritten by
-                    // subsequent progress bars.
-                    let pos = pb.position();
-                    pb.finish();
-                    if let Some(lbl) = &self.label {
-                        let _ = eprintln!("Downloaded {} bytes from {}", pos, lbl);
-                    } else {
-                        let _ = eprintln!("Downloaded {} bytes", pos);
-                    }
-                    self.finished = true;
+        } else if let Some(pb) = &self.pb {
+            if !self.finished {
+                // Replace the progress bar with a final message so the
+                // completed report is preserved and not overwritten by
+                // subsequent progress bars.
+                let pos = pb.position();
+                pb.finish();
+                if let Some(lbl) = &self.label {
+                    eprintln!("Downloaded {} bytes from {}", pos, lbl);
+                } else {
+                    eprintln!("Downloaded {} bytes", pos);
                 }
+                self.finished = true;
             }
         }
         Ok(n)
@@ -236,8 +234,7 @@ pub fn local_file_reader(path: PathBuf) -> io::Result<Box<dyn BufRead>> {
 pub fn remote_file_reader(url: &str) -> io::Result<Box<dyn BufRead>> {
     use std::io::Cursor;
 
-    let response = reqwest::blocking::get(url.to_string())
-        .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+    let response = reqwest::blocking::get(url.to_string()).map_err(io::Error::other)?;
     if response.status().is_success() {
         let content_len = response.content_length();
         let is_gz_ext = url.ends_with(".gz");
@@ -253,9 +250,7 @@ pub fn remote_file_reader(url: &str) -> io::Result<Box<dyn BufRead>> {
             if let Some(len) = content_len {
                 eprintln!("Downloading {} bytes from {}", len, url);
             }
-            let compressed = response
-                .bytes()
-                .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+            let compressed = response.bytes().map_err(io::Error::other)?;
 
             // Decompress into memory; use MultiGzDecoder to handle
             // concatenated (multi-member) gzip files
@@ -263,7 +258,7 @@ pub fn remote_file_reader(url: &str) -> io::Result<Box<dyn BufRead>> {
             let mut decoder = MultiGzDecoder::new(cursor);
             let mut decompressed = Vec::new();
             std::io::Read::read_to_end(&mut decoder, &mut decompressed)
-                .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+                .map_err(io::Error::other)?;
 
             Ok(Box::new(BufReader::with_capacity(
                 256 * 1024,
@@ -277,8 +272,8 @@ pub fn remote_file_reader(url: &str) -> io::Result<Box<dyn BufRead>> {
         }
     } else {
         // Fallback: try without .gz extension
-        let response = reqwest::blocking::get(url.to_string().replace(".gz", ""))
-            .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+        let response =
+            reqwest::blocking::get(url.to_string().replace(".gz", "")).map_err(io::Error::other)?;
         if response.status().is_success() {
             let content_len = response.content_length();
             let is_gz_encoding = response
@@ -293,15 +288,13 @@ pub fn remote_file_reader(url: &str) -> io::Result<Box<dyn BufRead>> {
                 if let Some(len) = content_len {
                     eprintln!("Downloading {} bytes from {}", len, url);
                 }
-                let compressed = response
-                    .bytes()
-                    .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+                let compressed = response.bytes().map_err(io::Error::other)?;
 
                 let cursor = Cursor::new(compressed.to_vec());
                 let mut decoder = MultiGzDecoder::new(cursor);
                 let mut decompressed = Vec::new();
                 std::io::Read::read_to_end(&mut decoder, &mut decompressed)
-                    .map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+                    .map_err(io::Error::other)?;
 
                 Ok(Box::new(BufReader::with_capacity(
                     256 * 1024,
@@ -353,12 +346,7 @@ pub fn ssh_file_reader(path: &str) -> io::Result<Box<dyn BufRead>> {
         .arg(command)
         .stdout(std::process::Stdio::piped())
         .spawn()
-        .map_err(|e| {
-            io::Error::new(
-                io::ErrorKind::Other,
-                format!("Failed to start SSH command: {}", e),
-            )
-        })?;
+        .map_err(|e| io::Error::other(format!("Failed to start SSH command: {}", e)))?;
 
     let stdout = process
         .stdout

@@ -654,11 +654,10 @@ pub fn shared_non_value_properties(include_values: bool) -> HashMap<String, Prop
 
 // Set of mappings for attributes in the feature index
 pub fn nested_attribute_properties(include_values: bool) -> HashMap<String, Property> {
-    let properties = shared_non_value_properties(include_values)
+    shared_non_value_properties(include_values)
         .into_iter()
-        .chain(shared_value_properties().into_iter())
-        .collect();
-    properties
+        .chain(shared_value_properties())
+        .collect()
 }
 
 // Set of mappings for identifiers in the feature index

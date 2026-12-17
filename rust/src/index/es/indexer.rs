@@ -64,7 +64,7 @@ impl Indexer {
                         content: serde_json::to_string(doc).map_err(|e| {
                             EsError::SerializationError(format!(
                                 "Failed to serialize document: {}",
-                                e.to_string()
+                                e
                             ))
                         })?,
                     })

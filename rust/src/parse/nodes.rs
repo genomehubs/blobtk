@@ -1348,7 +1348,7 @@ impl Nodes {
                                                     );
                                                     table
                                                         .entry(parent_key)
-                                                        .or_insert_with(Vec::new)
+                                                        .or_default()
                                                         .push(tax_id.clone());
                                                 }
                                             }

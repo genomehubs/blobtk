@@ -39,6 +39,12 @@ pub struct AttributeCollector {
     docs: Vec<AttributeDocument>,
 }
 
+impl Default for AttributeCollector {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AttributeCollector {
     pub fn new() -> Self {
         Self {

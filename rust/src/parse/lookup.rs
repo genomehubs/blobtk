@@ -197,7 +197,7 @@ pub fn build_fast_lookup(
                 rank: node.rank(),
                 anc_ids: anc_ids.clone(),
             };
-            let key = CString::new(clean_name(&tax_id)).unwrap();
+            let key = CString::new(clean_name(tax_id)).unwrap();
             match id_map.entry(key) {
                 blart::map::Entry::Vacant(e) => {
                     e.insert(vec![taxon_info.clone()]);

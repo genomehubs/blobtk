@@ -12,6 +12,12 @@ pub struct BuscoCountAggregator {
     missing_count: usize,
 }
 
+impl Default for BuscoCountAggregator {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl BuscoCountAggregator {
     pub fn new() -> Self {
         BuscoCountAggregator {
@@ -30,7 +36,7 @@ impl BuscoCountAggregator {
     pub fn add_to_assembly(&mut self, lineage: &str, category: &str) {
         self.assembly_counts
             .entry(lineage.to_string())
-            .or_insert_with(HashMap::new)
+            .or_default()
             .entry(category.to_string())
             .and_modify(|c| *c += 1)
             .or_insert(1);
@@ -40,9 +46,9 @@ impl BuscoCountAggregator {
     pub fn add_to_sequence(&mut self, seq_id: &str, lineage: &str, status: &str) {
         self.seq_counts
             .entry(seq_id.to_string())
-            .or_insert_with(HashMap::new)
+            .or_default()
             .entry(lineage.to_string())
-            .or_insert_with(HashMap::new)
+            .or_default()
             .entry(status.to_string())
             .and_modify(|c| *c += 1)
             .or_insert(1);
@@ -52,9 +58,9 @@ impl BuscoCountAggregator {
     pub fn add_to_window(&mut self, window_id: &str, lineage: &str, status: &str) {
         self.window_counts
             .entry(window_id.to_string())
-            .or_insert_with(HashMap::new)
+            .or_default()
             .entry(lineage.to_string())
-            .or_insert_with(HashMap::new)
+            .or_default()
             .entry(status.to_string())
             .and_modify(|c| *c += 1)
             .or_insert(1);
@@ -64,6 +70,12 @@ impl BuscoCountAggregator {
 /// Cache for AttributeDocument creation (dedup by attribute key / document id)
 pub struct AttributeDocumentCache {
     pub documents: HashMap<String, AttributeDocument>,
+}
+
+impl Default for AttributeDocumentCache {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl AttributeDocumentCache {

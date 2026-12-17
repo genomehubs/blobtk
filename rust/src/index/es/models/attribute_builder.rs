@@ -169,7 +169,7 @@ pub fn merge_attribute_documents(
         merged.display_group = candidate.display_group.clone();
     }
     if merged.display_level.is_none() {
-        merged.display_level = candidate.display_level.clone();
+        merged.display_level = candidate.display_level;
     }
     if merged.description.is_none() {
         merged.description = candidate.description.clone();

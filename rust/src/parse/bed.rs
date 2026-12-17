@@ -599,7 +599,7 @@ pub fn window_bounds_for_sequence(
             if *size == 0 {
                 return Vec::new();
             }
-            let target_steps = ((size + step_size - 1) / step_size).max(1);
+            let target_steps = size.div_ceil(step_size).max(1);
 
             match remnant_policy {
                 RemnantPolicy::Trailing => {
@@ -665,7 +665,7 @@ pub fn window_bounds_for_sequence(
                 }
             }
             let minimum_step_size = min_size
-                .map(|min_size| ((min_size + step_size - 1) / step_size).max(1))
+                .map(|min_size| min_size.div_ceil(step_size).max(1))
                 .unwrap_or(1);
             let target_step_size = (((sequence_length as f64 * proportion) / step_size as f64)
                 .ceil() as usize)
@@ -900,10 +900,7 @@ impl Accumulator {
             col.sum = 0.0;
             col.min = f64::INFINITY;
             col.max = f64::NEG_INFINITY;
-            col.values = match col.values {
-                Some(_) => Some(vec![]),
-                None => None,
-            };
+            col.values = col.values.as_ref().map(|_| vec![]);
         }
         self.start = None;
         self.end = None;
@@ -1065,7 +1062,7 @@ pub fn read_bed_file(config: &BedConfig) -> Result<HashMap<String, Vec<Feature>>
         let maybe_bed_file = io::file_reader(local.clone());
         if let Ok(mut bed_file) = maybe_bed_file {
             let bed_reader = &mut *bed_file;
-            return fill_per_seq_buffers(bed_reader, config, local);
+            fill_per_seq_buffers(bed_reader, config, local)
         } else {
             // read from remote if local file is not available
             let remote_bed_file = io::file_reader(config.path.clone());
@@ -1079,24 +1076,24 @@ pub fn read_bed_file(config: &BedConfig) -> Result<HashMap<String, Vec<Feature>>
                 let mut local_file = io::get_file_writer(local, false);
                 copy(&mut Cursor::new(bytes), &mut *local_file)?;
 
-                return per_seq_buffers;
+                per_seq_buffers
             } else {
-                return Err(error::Error::ReaderError(format!(
+                Err(error::Error::ReaderError(format!(
                     "Failed to open remote BED file {}: {}",
                     config.path.display(),
                     "File not found"
-                )));
+                )))
             }
         }
     } else if let Ok(mut bed_file) = io::file_reader(config.path.clone()) {
         let bed_reader = &mut *bed_file;
-        return fill_per_seq_buffers(bed_reader, config, &config.path);
+        fill_per_seq_buffers(bed_reader, config, &config.path)
     } else {
-        return Err(error::Error::ReaderError(format!(
+        Err(error::Error::ReaderError(format!(
             "Failed to open BED file {}: {}",
             config.path.display(),
             "File not found"
-        )));
+        )))
     }
 }
 
@@ -1130,7 +1127,7 @@ fn median_and_mad(values: &[f64]) -> (f64, f64) {
     let mut sorted = values.to_vec();
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let mid = sorted.len() / 2;
-    let median = if sorted.len() % 2 == 0 {
+    let median = if sorted.len().is_multiple_of(2) {
         (sorted[mid - 1] + sorted[mid]) / 2.0
     } else {
         sorted[mid]
@@ -1141,7 +1138,7 @@ fn median_and_mad(values: &[f64]) -> (f64, f64) {
     let mad_mid = deviations.len() / 2;
     let mad = if deviations.is_empty() {
         0.0
-    } else if deviations.len() % 2 == 0 {
+    } else if deviations.len().is_multiple_of(2) {
         (deviations[mad_mid - 1] + deviations[mad_mid]) / 2.0
     } else {
         deviations[mad_mid]
@@ -1586,7 +1583,7 @@ pub fn add_window_docs_for_track(
                 let attributes = doc.attributes.as_mut().unwrap();
                 attributes.push(NestedAttribute {
                     key: "distance_to_telomere".to_string(),
-                    double_value: Some(distance_to_telomere_value as f64),
+                    double_value: Some(distance_to_telomere_value),
                     ..Default::default()
                 });
                 if !window_flags.is_empty() {

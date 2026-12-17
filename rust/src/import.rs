@@ -262,7 +262,7 @@ fn expand_batch_member_config_for_manifest(
     let taxon_id = member
         .taxon_id
         .as_deref()
-        .or_else(|| batch.taxon_id.as_deref())
+        .or(batch.taxon_id.as_deref())
         .unwrap_or("");
     let expanded = template_text
         .replace("{ACCESSION}", &member.accession)
@@ -538,7 +538,7 @@ fn precompute_normalization_baseline(
         if !sorted.is_empty() {
             sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             let mid = sorted.len() / 2;
-            if sorted.len() % 2 == 0 {
+            if sorted.len().is_multiple_of(2) {
                 Some((sorted[mid - 1] + sorted[mid]) / 2.0)
             } else {
                 Some(sorted[mid])
@@ -557,7 +557,7 @@ fn precompute_normalization_baseline(
                 .collect();
             deviations.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             let mid = deviations.len() / 2;
-            if deviations.len() % 2 == 0 {
+            if deviations.len().is_multiple_of(2) {
                 (deviations[mid - 1] + deviations[mid]) / 2.0
             } else {
                 deviations[mid]
@@ -763,7 +763,7 @@ fn expand_busco_tables(cfg: &mut ImportConfig) {
             });
             expanded.push(BuscoFileConfig {
                 path: PathBuf::from(p),
-                local_path: local_p.as_ref().map(|s| PathBuf::from(s)),
+                local_path: local_p.as_ref().map(PathBuf::from),
                 lineage: file.lineage.clone(),
                 taxon_id: file.taxon_id.clone(),
                 accession: file.accession.clone(),
@@ -797,7 +797,7 @@ fn expand_busco_tables(cfg: &mut ImportConfig) {
                     });
                     expanded.push(BuscoFileConfig {
                         path: PathBuf::from(p),
-                        local_path: local_p.as_ref().map(|s| PathBuf::from(s)),
+                        local_path: local_p.as_ref().map(PathBuf::from),
                         lineage: lineage.clone(),
                         taxon_id: taxon.clone(),
                         accession: accession.clone(),
@@ -816,7 +816,7 @@ fn expand_busco_tables(cfg: &mut ImportConfig) {
                 });
                 expanded.push(BuscoFileConfig {
                     path: PathBuf::from(p),
-                    local_path: local_p.as_ref().map(|s| PathBuf::from(s)),
+                    local_path: local_p.as_ref().map(PathBuf::from),
                     lineage: String::new(),
                     taxon_id: taxon.clone(),
                     accession: accession.clone(),
@@ -1006,7 +1006,7 @@ pub(crate) fn sync_attribute_documents(
     let should_index = import_opts
         .as_ref()
         .and_then(|io| io.entity_types.as_ref())
-        .map_or(true, |et| et.contains(&"attribute".to_string()));
+        .is_none_or(|et| et.contains(&"attribute".to_string()));
 
     let mut merged_docs = Vec::new();
     for doc in docs {
@@ -1351,7 +1351,7 @@ fn validate_bed_sequence_coverage(
         return Ok(());
     }
 
-    let missing_from_bed: Vec<_> = report_ids.difference(&bed_ids).cloned().collect();
+    let missing_from_bed: Vec<_> = report_ids.difference(bed_ids).cloned().collect();
     let missing_from_report: Vec<_> = bed_ids.difference(&report_ids).cloned().collect();
 
     if !missing_from_bed.is_empty() || !missing_from_report.is_empty() {

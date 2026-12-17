@@ -112,7 +112,7 @@ fn parse_busco(busco: &PathBuf) -> Result<(HashMap<String, Vec<(String, String)>
             if (low.contains("lineage") || low.contains("dataset")) && meta.lineage.is_none() {
                 if let Some(pos) = content.find("is:") {
                     let after_is = &content[pos + 3..].trim();
-                    if let Some(end) = after_is.find(|c: char| c == '(' || c == ',') {
+                    if let Some(end) = after_is.find(['(', ',']) {
                         meta.lineage = Some(after_is[..end].trim().to_string());
                     } else {
                         meta.lineage = Some(after_is.to_string());
@@ -292,7 +292,7 @@ pub fn create(options: &crate::cli::CreateOptions) -> Result<(), anyhow::Error> 
         maybe_busco_meta = Some(bmeta);
     }
     // If BUSCO provided, write a busco.json file using previously parsed data
-    if let Some(_) = &options.busco {
+    if options.busco.is_some() {
         let busco_map = maybe_busco_map
             .as_ref()
             .expect("busco map should be parsed earlier");
@@ -441,7 +441,7 @@ pub fn create(options: &crate::cli::CreateOptions) -> Result<(), anyhow::Error> 
                 .unwrap_or_else(|| "busco_set".to_string());
             let id = format!("{}_busco", set_name);
             let fm = FieldMeta {
-                id: id,
+                id,
                 field_type: Some("multiarray".to_string()),
                 datatype: Some(Datatype::Mixed),
                 parent: Some("busco".to_string()),

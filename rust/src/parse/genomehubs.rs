@@ -65,7 +65,7 @@ impl StringOrVec {
     pub fn as_str(&self) -> &str {
         match self {
             StringOrVec::Single(s) => s.as_str(),
-            StringOrVec::Multiple(v) => v.get(0).map(|s| s.as_str()).unwrap_or(""),
+            StringOrVec::Multiple(v) => v.first().map(|s| s.as_str()).unwrap_or(""),
         }
     }
 

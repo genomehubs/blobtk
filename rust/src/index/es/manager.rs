@@ -29,28 +29,27 @@ impl IndexManager {
 
     pub fn create_index(&self) -> Result<(), EsError> {
         // Use the ElasticsearchClient to create an index with the specified name and configuration.
-        let result = self
-            .client
-            .create_index(&self.index_name, self.index_config.clone());
-        result
+
+        self.client
+            .create_index(&self.index_name, self.index_config.clone())
     }
 
     pub fn delete_index(&self) -> Result<(), EsError> {
         // Use the ElasticsearchClient to delete the index with the specified name.
-        let result = self.client.delete_index(&self.index_name);
-        result
+
+        self.client.delete_index(&self.index_name)
     }
 
     pub fn get_index_info(&self) -> Result<IndexInfo, EsError> {
         // Use the ElasticsearchClient to retrieve information about the index with the specified name.
-        let result = self.client.get_index_info(&self.index_name);
-        result
+
+        self.client.get_index_info(&self.index_name)
     }
 
     pub fn index_document(&self, document: Document) -> Result<(), EsError> {
         // Use the ElasticsearchClient to index the document into the specified index.
-        let result = self.client.index_document(&self.index_name, document);
-        result
+
+        self.client.index_document(&self.index_name, document)
     }
 }
 

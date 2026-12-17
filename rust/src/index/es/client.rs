@@ -125,7 +125,7 @@ impl ElasticsearchClient {
     pub fn get_cluster_health(&self) -> Result<String, String> {
         let client = reqwest::blocking::Client::new();
         let response = client
-            .get(&format!("{}/_cluster/health", self.cluster_url))
+            .get(format!("{}/_cluster/health", self.cluster_url))
             .send()
             .map_err(|e| e.to_string())?;
         if response.status().is_success() {
@@ -146,7 +146,7 @@ impl ElasticsearchClient {
     pub fn get_all_indices(&self) -> Result<Vec<String>, String> {
         let client = reqwest::blocking::Client::new();
         let response = client
-            .get(&format!("{}/_cat/indices?h=index", self.cluster_url))
+            .get(format!("{}/_cat/indices?h=index", self.cluster_url))
             .send()
             .map_err(|e| e.to_string())?;
         if response.status().is_success() {
@@ -201,7 +201,7 @@ impl ElasticsearchClient {
 
         loop {
             let response = client
-                .get(&format!(
+                .get(format!(
                     "{}/_cluster/health/{}",
                     self.cluster_url, index_name
                 ))

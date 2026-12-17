@@ -560,12 +560,10 @@ pub struct PlotOptions {
 impl PlotOptions {
     /// Resolve scale function, applying view-specific defaults when unset.
     pub fn resolved_scale_function(&self) -> Scale {
-        self.scale_function
-            .clone()
-            .unwrap_or_else(|| match self.view {
-                View::Snail => Scale::LINEAR,
-                _ => Scale::SQRT,
-            })
+        self.scale_function.clone().unwrap_or(match self.view {
+            View::Snail => Scale::LINEAR,
+            _ => Scale::SQRT,
+        })
     }
 
     /// Validate that score_type requirements are met

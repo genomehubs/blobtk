@@ -64,7 +64,7 @@ fn snail_opts_to_plot_opts(
         rounding: options.rounding.clone(),
         show_numbers: options.show_numbers,
         busco_numbers: options.busco_numbers,
-        badge: options.badge.clone(),
+        badge: options.badge,
         show_score: options.show_score,
         score_type: options.score_type.clone(),
         original_fasta,

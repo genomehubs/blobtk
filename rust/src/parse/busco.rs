@@ -242,6 +242,12 @@ pub struct BuscoIdTracker {
     pub occurrences: HashMap<String, Vec<(String, Vec<String>, String, String)>>,
 }
 
+impl Default for BuscoIdTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl BuscoIdTracker {
     pub fn new() -> Self {
         BuscoIdTracker {
@@ -259,7 +265,7 @@ impl BuscoIdTracker {
     ) {
         self.occurrences
             .entry(busco_id.to_string())
-            .or_insert_with(Vec::new)
+            .or_default()
             .push((
                 sequence_id.to_string(),
                 window_ids,
@@ -857,8 +863,8 @@ impl SyntenyBlockSet {
             return 0.0;
         }
         let transitions = self.blocks.len() - 1;
-        let ratio = transitions as f64 / (self.total_loci as f64 - 1.0);
-        ratio
+
+        transitions as f64 / (self.total_loci as f64 - 1.0)
     }
 
     pub fn filtered_gini_score(&self) -> Option<f64> {
@@ -936,8 +942,8 @@ impl SyntenyBlockSet {
                 minority_block_count += 1;
             }
         }
-        let ratio = interminority_transitions as f64 / (minority_block_count as f64 - 1.0);
-        ratio
+
+        interminority_transitions as f64 / (minority_block_count as f64 - 1.0)
     }
 
     // pub fn calculate_synteny_metrics(&self, group_count: usize) -> HashMap<String, f64> {
@@ -987,7 +993,7 @@ impl SyntenyBlockSet {
     //     metrics
     // }
 
-    pub fn set_metrics(&mut self, group_count: usize) -> () {
+    pub fn set_metrics(&mut self, group_count: usize) {
         // A tie at the top count means there is no majority group: the ID is
         // left unset and the threshold flag is false.
         let max_count = self.counts.values().copied().max().unwrap_or(0);
@@ -1005,7 +1011,7 @@ impl SyntenyBlockSet {
             Some(majority_group_count as f64 / self.total_loci as f64)
         };
         let majority_group_threshold_flag = majority_group.is_some()
-            && majority_group_fraction.map_or(false, |value| value > (1.0 / 3.0));
+            && majority_group_fraction.is_some_and(|value| value > (1.0 / 3.0));
         let mut group_counts: Vec<(String, usize)> = self
             .counts
             .iter()
@@ -1047,7 +1053,7 @@ impl SyntenyBlockSet {
         self.metrics.as_ref()
     }
 
-    pub fn set_synteny_loci(&mut self) -> () {
+    pub fn set_synteny_loci(&mut self) {
         // keep track of transitions between different group ids
         let mut transitions = HashMap::new();
         // Make a rank ordered list of all block sizes, and create a hashmap assigning each block id to a rank
@@ -1200,7 +1206,7 @@ fn finalize_synteny_outputs(
         for locus in &block_set.loci {
             synteny_loci_by_doc_key
                 .entry(feature_doc_key(&locus.id, &locus.sequence_id))
-                .or_insert_with(Vec::new)
+                .or_default()
                 .push(locus.clone());
         }
     }

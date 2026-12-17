@@ -91,7 +91,7 @@ impl DatasetsSequenceReport {
                 ..Default::default()
             });
         }
-        if feature_names.len() > 0 {
+        if !feature_names.is_empty() {
             attributes.push(NestedAttribute {
                 key: "feature_name".to_string(),
                 keyword_value: Some(StringOrVec::Multiple(feature_names)),
