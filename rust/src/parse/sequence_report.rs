@@ -5,7 +5,6 @@
 //!
 
 use std::collections::HashMap;
-use std::fs::{create_dir_all, write};
 use std::io::BufRead;
 use std::process::Command;
 

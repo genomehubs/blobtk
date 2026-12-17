@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    attribute_registry::{AttributeDestination, AttributeRegistry},
+    attribute_registry::AttributeRegistry,
     index::es::models::{
         nested_documents::{NestedAttribute, NestedIdentifier},
         BuildDocument, EsError, IndexDocument, IndexGroup,
@@ -270,6 +270,7 @@ impl FeatureDocument {
     }
 }
 
+#[allow(dead_code)]
 fn nested_attribute_as_value(attr: &NestedAttribute) -> Option<serde_json::Value> {
     if let Some(value) = attr.keyword_value.as_ref() {
         return Some(serde_json::to_value(value).unwrap_or(serde_json::Value::Null));

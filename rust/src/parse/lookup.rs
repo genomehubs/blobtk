@@ -511,7 +511,6 @@ pub fn match_taxonomy_section(
 
     // Check if taxon_id is present
     let mut taxon_id = taxonomy_section.get("taxon_id");
-    let tax_id = taxon_id.cloned().unwrap_or_else(|| "None".to_string());
     if let Some(tax_id) = taxon_id {
         if tax_id == "None" {
             taxon_id = None;

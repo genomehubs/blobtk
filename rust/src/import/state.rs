@@ -1,6 +1,4 @@
-use crate::import::{
-    CoordinateSystem, MetricFamily, NormalizationBaselineCache, TaxonLineageEntry,
-};
+use crate::import::{NormalizationBaselineCache, TaxonLineageEntry};
 use crate::index::es::models::attribute_builder::merge_attribute_documents;
 use crate::index::es::models::documents::{AttributeDocument, FeatureDocument};
 use crate::parse::busco::{BlockSetMetrics, BuscoIdTracker};

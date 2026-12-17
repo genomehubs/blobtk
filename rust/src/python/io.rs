@@ -4,7 +4,7 @@ use pyo3::prelude::*;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufWriter, Read, Write};
+use std::io::{BufRead, BufWriter, Write};
 #[cfg(unix)]
 use std::os::unix::io::{AsRawFd, IntoRawFd};
 use std::path::{Path, PathBuf};
@@ -29,7 +29,7 @@ impl LineIter {
     }
 
     fn __next__(mut slf: PyRefMut<Self>) -> PyResult<Option<String>> {
-        let mut reader_opt = slf.reader.take();
+        let reader_opt = slf.reader.take();
         let mut ret = None;
         if let Some(mut reader) = reader_opt {
             slf.buf.clear();
@@ -69,7 +69,7 @@ impl CsvIter {
     }
 
     fn __next__(mut slf: PyRefMut<Self>) -> PyResult<Option<Vec<String>>> {
-        let mut rdr_opt = slf.rdr.take();
+        let rdr_opt = slf.rdr.take();
         let mut ret: Option<Vec<String>> = None;
         if let Some(mut rdr) = rdr_opt {
             match rdr.records().next() {
@@ -173,7 +173,7 @@ impl FastxIter {
     }
 
     fn __next__(mut slf: PyRefMut<Self>) -> PyResult<Option<(String, String, Option<String>)>> {
-        let mut rdr_opt = slf.reader.take();
+        let rdr_opt = slf.reader.take();
         let mut ret: Option<(String, String, Option<String>)> = None;
         if let Some(mut rdr) = rdr_opt {
             match rdr.next() {

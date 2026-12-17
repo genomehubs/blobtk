@@ -804,20 +804,6 @@ struct BuscoResults {
     fragmented: f64,
     #[serde(alias = "Missing", rename = "Missing percentage")]
     missing: f64,
-    n_markers: usize,
-    domain: String,
-    #[serde(alias = "Number of scaffolds", deserialize_with = "string_or_usize")]
-    number_of_scaffolds: usize,
-    #[serde(alias = "Number of contigs", deserialize_with = "string_or_usize")]
-    number_of_contigs: usize,
-    #[serde(alias = "Total length", deserialize_with = "string_or_usize")]
-    total_length: usize,
-    #[serde(alias = "Percent gaps", deserialize_with = "percent_string_or_f64")]
-    percent_gaps: f64,
-    #[serde(alias = "Scaffold N50", deserialize_with = "string_or_usize")]
-    scaffold_n50: usize,
-    #[serde(alias = "Contigs N50", deserialize_with = "string_or_usize")]
-    contigs_n50: usize,
 }
 
 fn string_or_usize<'de, D>(deserializer: D) -> Result<usize, D::Error>
@@ -837,36 +823,12 @@ where
     }
 }
 
-fn percent_string_or_f64<'de, D>(deserializer: D) -> Result<f64, D::Error>
-where
-    D: Deserializer<'de>,
-{
-    let value: serde_json::Value = serde::Deserialize::deserialize(deserializer)?;
-    match value {
-        serde_json::Value::Number(num) => num
-            .as_f64()
-            .ok_or_else(|| de::Error::custom("Invalid number for f64")),
-        serde_json::Value::String(s) => {
-            let trimmed = s.trim_end_matches('%');
-            trimmed
-                .parse::<f64>()
-                .map_err(|_| de::Error::custom("Invalid string for f64"))
-        }
-        _ => Err(de::Error::custom(
-            "Expected a number or a percentage string",
-        )),
-    }
-}
-
 #[derive(Debug, Deserialize)]
 struct BuscoLineageDataset {
-    name: String,
-    creation_date: String,
     #[serde(deserialize_with = "string_or_usize")]
     number_of_buscos: usize,
-    #[serde(deserialize_with = "string_or_usize")]
-    number_of_species: usize,
 }
+#[allow(dead_code)]
 #[derive(Debug, Deserialize)]
 struct BuscoVersions {
     #[serde(deserialize_with = "numeric_or_string_to_string")]
@@ -895,6 +857,7 @@ where
 struct BuscoSummary {
     results: BuscoResults,
     lineage_dataset: BuscoLineageDataset,
+    #[allow(dead_code)]
     versions: BuscoVersions,
 }
 
@@ -1351,26 +1314,14 @@ fn parse_busco(
     fn parse_busco_txt_summary<R: BufRead>(reader: R) -> Result<BuscoSummary, anyhow::Error> {
         use regex::Regex;
         let mut version = String::new();
-        let mut lineage_name = String::new();
-        let mut lineage_creation_date = String::new();
         let mut lineage_number_of_buscos = 0usize;
-        let mut lineage_number_of_species = 0usize;
         let mut hmmsearch = String::new();
         let mut metaeuk = String::new();
-        let mut summary_line = String::new();
-        let mut n_markers = 0usize;
         let mut complete = 0.0;
         let mut single_copy = 0.0;
         let mut multi_copy = 0.0;
         let mut fragmented = 0.0;
         let mut missing = 0.0;
-        let domain = String::new();
-        let number_of_scaffolds = 0usize;
-        let number_of_contigs = 0usize;
-        let total_length = 0usize;
-        let percent_gaps = 0.0;
-        let scaffold_n50 = 0usize;
-        let contigs_n50 = 0usize;
 
         let re_version = Regex::new(r"^# BUSCO version is: (.+)").unwrap();
         let re_lineage = Regex::new(r"^# The lineage dataset is: ([^(]+) \(Creation date: ([^,]+), number of genomes: (\d+), number of BUSCOs: (\d+)\)").unwrap();
@@ -1387,22 +1338,17 @@ fn parse_busco(
                     version = caps[1].to_string();
                 }
                 if let Some(caps) = re_lineage.captures(&line) {
-                    lineage_name = caps[1].trim().to_string();
-                    lineage_creation_date = caps[2].trim().to_string();
-                    lineage_number_of_species = caps[3].parse().unwrap_or(0);
                     lineage_number_of_buscos = caps[4].parse().unwrap_or(0);
                 }
             } else if line.contains("Results:") || line.trim().is_empty() {
                 continue;
             } else if re_summary.is_match(&line) {
-                summary_line = line.trim().to_string();
                 if let Some(caps) = re_summary.captures(&line) {
                     complete = caps[1].parse().unwrap_or(0.0);
                     single_copy = caps[2].parse().unwrap_or(0.0);
                     multi_copy = caps[3].parse().unwrap_or(0.0);
                     fragmented = caps[4].parse().unwrap_or(0.0);
                     missing = caps[5].parse().unwrap_or(0.0);
-                    n_markers = caps[6].parse().unwrap_or(0);
                 }
             } else if let Some(caps) = re_hmmsearch.captures(&line) {
                 hmmsearch = caps[1].to_string();
@@ -1418,20 +1364,9 @@ fn parse_busco(
             multi_copy,
             fragmented,
             missing,
-            n_markers,
-            domain: lineage_name.clone(),
-            number_of_scaffolds,
-            number_of_contigs,
-            total_length,
-            percent_gaps,
-            scaffold_n50,
-            contigs_n50,
         };
         let lineage_dataset = BuscoLineageDataset {
-            name: lineage_name,
-            creation_date: lineage_creation_date,
             number_of_buscos: lineage_number_of_buscos,
-            number_of_species: lineage_number_of_species,
         };
         let versions = BuscoVersions {
             hmmsearch,

@@ -836,7 +836,6 @@ pub fn busco_stats_legend(snail_stats: &SnailStats, options: &cli::PlotOptions) 
 /// Configuration for snail plot dimensions and scales
 #[derive(Clone)]
 struct SnailPlotConfig {
-    max_span: usize,
     max_scaffold: usize,
     ratio: f64,
     radius: f64,
@@ -898,7 +897,6 @@ impl SnailPlotConfig {
         let n90_index = (9 * bin_count / 10) - 1;
 
         SnailPlotConfig {
-            max_span,
             max_scaffold,
             ratio,
             radius,

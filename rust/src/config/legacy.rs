@@ -407,6 +407,7 @@ mod tests {
             import: None,
         };
 
+        #[allow(deprecated)]
         let staged = normalize_legacy_import_config(&cfg);
         assert_eq!(staged.windowing.lines_per_unit, 1000);
         assert!(!staged.windowing.files.is_empty());

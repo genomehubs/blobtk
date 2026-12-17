@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 use crate::attribute_registry::AttributeRegistry;
+#[allow(deprecated)]
 use crate::config::legacy::normalize_legacy_import_config;
 use crate::error;
 use crate::index::es::client::ElasticsearchClient;
@@ -300,6 +301,7 @@ fn expand_batch_member_configs_for_batch(
     Ok(configs)
 }
 
+#[allow(dead_code)]
 fn expand_batch_member_configs_for_manifest(
     manifest_path: &PathBuf,
     batch_id: &str,
@@ -329,6 +331,7 @@ fn expand_batch_member_configs_for_manifest(
     )
 }
 
+#[allow(dead_code)]
 fn load_batch_manifest(path: &PathBuf) -> Result<BatchManifest, anyhow::Error> {
     let text = std::fs::read_to_string(path)?;
     let manifest: BatchManifest = serde_yaml::from_str(&text)?;
@@ -507,7 +510,7 @@ fn precompute_normalization_baseline(
     lineage: &[TaxonLineageEntry],
     batch_members: &HashMap<String, Vec<String>>,
     metric_family: MetricFamily,
-    coordinate_system: CoordinateSystem,
+    _coordinate_system: CoordinateSystem,
     version: &str,
     observed_values: &[f64],
     min_size: usize,
@@ -1250,7 +1253,7 @@ fn collect_bed_sequence_summary_attrs(
             .value_columns
             .iter()
             .enumerate()
-            .map(|(index, column)| {
+            .map(|(index, _column)| {
                 buffer
                     .iter()
                     .flat_map(|feature| feature.values.get(index).copied())
@@ -1823,6 +1826,7 @@ pub fn import(options: &crate::cli::ImportOptions) -> Result<(), anyhow::Error> 
             }
             resolve_assembly_taxon_id(&mut cfg)?;
             expand_placeholders(&mut cfg);
+            #[allow(deprecated)]
             let staged_cfg = normalize_legacy_import_config(&cfg);
             crate::config::legacy::validate_staged_import_config(&staged_cfg)?;
             run_single_import_config(cfg, Some(&staged_cfg))?;
@@ -1838,6 +1842,7 @@ pub fn import(options: &crate::cli::ImportOptions) -> Result<(), anyhow::Error> 
     }
     resolve_assembly_taxon_id(&mut cfg)?;
     expand_placeholders(&mut cfg);
+    #[allow(deprecated)]
     let staged_cfg = normalize_legacy_import_config(&cfg);
     crate::config::legacy::validate_staged_import_config(&staged_cfg)?;
     run_single_import_config(cfg, Some(&staged_cfg))

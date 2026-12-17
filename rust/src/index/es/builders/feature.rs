@@ -4,7 +4,7 @@
 
 use crate::error::Error;
 use crate::index::es::builders::DocumentBuilder;
-use crate::index::es::models::{documents::FeatureDocument, IndexDocument};
+use crate::index::es::models::documents::FeatureDocument;
 use std::collections::HashMap;
 
 pub struct FeatureDocumentBuilder;
@@ -15,7 +15,7 @@ impl DocumentBuilder<FeatureDocument> for FeatureDocumentBuilder {
         processed: &HashMap<String, HashMap<String, String>>,
     ) -> Result<Vec<FeatureDocument>, Error> {
         dbg!(&processed);
-        let feature_document = FeatureDocument {
+        let _feature_document = FeatureDocument {
             feature_id: "feat1".to_string(),
             primary_type: "gene".to_string(),
             start: 100,
@@ -38,14 +38,14 @@ impl DocumentBuilder<FeatureDocument> for FeatureDocumentBuilder {
         unimplemented!()
     }
 
-    fn build_from_yaml(&self, cfg_path: &std::path::Path) -> Result<Vec<FeatureDocument>, Error> {
+    fn build_from_yaml(&self, _cfg_path: &std::path::Path) -> Result<Vec<FeatureDocument>, Error> {
         // Implementation goes here
         unimplemented!()
     }
 
     fn build_from_tsv(
         &self,
-        tsv_path: &std::path::Path,
+        _tsv_path: &std::path::Path,
         flavour: &str,
     ) -> Result<Vec<FeatureDocument>, Error> {
         // Implementation goes here

@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
 use crate::index::es::mappings::common::{
-    keyword_property, keyword_with_fields_property, keyword_with_lookup_property,
-    keyword_with_null_value_property, nested_attribute_properties, nested_identifier_properties,
-    nested_property, numeric_property, text_property, Mappings, Normalizer, Property,
+    keyword_property, keyword_with_lookup_property, keyword_with_null_value_property,
+    nested_attribute_properties, nested_identifier_properties, nested_property, Mappings,
+    Normalizer, Property,
 };
 
 // assembly index properties

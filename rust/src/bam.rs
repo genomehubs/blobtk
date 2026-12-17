@@ -125,6 +125,7 @@ fn seq_lengths_from_header(
 }
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 #[cfg_attr(feature = "python-extension", pyclass)]
 pub struct BinnedCov {
     seq_name: String,
