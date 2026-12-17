@@ -206,7 +206,7 @@ mod tests {
         assert!(create_result.is_ok());
         let document = Document {
             id: "1".to_string(),
-            content: serde_json::json!({"content": "Test document content"}),
+            content: r#"{"content":"Test document content"}"#.to_string(),
         };
         let index_result = index_manager.index_document(document);
         assert!(index_result.is_ok());

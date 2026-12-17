@@ -61,7 +61,7 @@ impl Indexer {
                     doc.validate()?;
                     Ok(Document {
                         id: doc.get_id(),
-                        content: serde_json::to_value(doc).map_err(|e| {
+                        content: serde_json::to_string(doc).map_err(|e| {
                             EsError::SerializationError(format!(
                                 "Failed to serialize document: {}",
                                 e.to_string()
@@ -133,11 +133,11 @@ mod tests {
         let documents = vec![
             Document {
                 id: "1".to_string(),
-                content: serde_json::to_value("Document 1").unwrap(),
+                content: "\"Document 1\"".to_string(),
             },
             Document {
                 id: "2".to_string(),
-                content: serde_json::to_value("Document 2").unwrap(),
+                content: "\"Document 2\"".to_string(),
             },
         ];
         let target_prefix = documents.first().unwrap().index_group().to_string();

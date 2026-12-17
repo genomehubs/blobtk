@@ -38,7 +38,8 @@ impl IndexInfo {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Document {
     pub id: String,
-    pub content: serde_json::Value,
+    /// Pre-serialised JSON body, written verbatim into the bulk request.
+    pub content: String,
 }
 
 impl IndexDocument for Document {
@@ -383,7 +384,7 @@ impl ElasticsearchClient {
             .map(|doc| {
                 Ok(Document {
                     id: doc.get_id(),
-                    content: serde_json::to_value(&doc)
+                    content: serde_json::to_string(&doc)
                         .map_err(|e| EsError::SerializationError(e.to_string()))?,
                 })
             })
@@ -474,9 +475,7 @@ impl ElasticsearchClient {
             });
             let action_str = serde_json::to_string(&action)
                 .map_err(|e| EsError::SerializationError(e.to_string()))?;
-            let document_str = serde_json::to_string(&document.content)
-                .map_err(|e| EsError::SerializationError(e.to_string()))?;
-            bulk_request_body.push_str(&format!("{}\n{}\n", action_str, document_str));
+            bulk_request_body.push_str(&format!("{}\n{}\n", action_str, document.content));
         }
         // send the request using the reqwest crate and handle the response
         let response = self

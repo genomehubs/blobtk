@@ -2479,9 +2479,12 @@ mod tests {
 
     #[test]
     fn test_parse_bed_files() {
+        // Cache downloaded fixtures under the git-ignored target dir rather than the working directory.
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-fixtures");
+        std::fs::create_dir_all(&fixtures).unwrap();
         let bed_config_gc = BedConfig {
             path: PathBuf::from("https://gap.cog.sanger.ac.uk/GCA_016920705.1/base_content/k1/GCA_016920705.1.GC.1k.bedGraph.gz"),
-            local_path: Some(PathBuf::from("GCA_016920705.1.GC.1k.bedGraph.gz")),
+            local_path: Some(fixtures.join("GCA_016920705.1.GC.1k.bedGraph.gz")),
             value_columns: vec![ValueColumn {
                 label: "gc".to_string(),
                 index: 3,
@@ -2493,7 +2496,7 @@ mod tests {
         };
         let bed_config_n = BedConfig {
             path: PathBuf::from("https://gap.cog.sanger.ac.uk/GCA_016920705.1/base_content/k1/GCA_016920705.1.N.1k.bedGraph.gz"),
-            local_path: Some(PathBuf::from("GCA_016920705.1.N.1k.bedGraph.gz")),
+            local_path: Some(fixtures.join("GCA_016920705.1.N.1k.bedGraph.gz")),
             value_columns: vec![ValueColumn {
                 label: "n".to_string(),
                 index: 3,
@@ -2505,7 +2508,7 @@ mod tests {
         };
         let bed_config_at_skew = BedConfig {
             path: PathBuf::from("https://gap.cog.sanger.ac.uk/GCA_016920705.1/base_content/k1/GCA_016920705.1.AT_skew.1k.bedGraph.gz"),
-            local_path: Some(PathBuf::from("GCA_016920705.1.AT_skew.1k.bedGraph.gz")),
+            local_path: Some(fixtures.join("GCA_016920705.1.AT_skew.1k.bedGraph.gz")),
             value_columns: vec![ValueColumn {
                 label: "at_skew".to_string(),
                 index: 3,
@@ -2517,7 +2520,7 @@ mod tests {
         };
         let bed_config_gc_skew = BedConfig {
             path: PathBuf::from("https://gap.cog.sanger.ac.uk/GCA_016920705.1/base_content/k1/GCA_016920705.1.GC_skew.1k.bedGraph.gz"),
-            local_path: Some(PathBuf::from("GCA_016920705.1.GC_skew.1k.bedGraph.gz")),
+            local_path: Some(fixtures.join("GCA_016920705.1.GC_skew.1k.bedGraph.gz")),
             value_columns: vec![ValueColumn {
                 label: "gc_skew".to_string(),
                 index: 3,
@@ -2529,7 +2532,7 @@ mod tests {
         };
         let bed_config_shannon = BedConfig {
             path: PathBuf::from("https://gap.cog.sanger.ac.uk/GCA_016920705.1/base_content/k1/GCA_016920705.1.nucShannon.1k.bedGraph.gz"),
-            local_path: Some(PathBuf::from("GCA_016920705.1.nucShannon.1k.bedGraph.gz")),
+            local_path: Some(fixtures.join("GCA_016920705.1.nucShannon.1k.bedGraph.gz")),
             value_columns: vec![ValueColumn {
                 label: "nucShannon".to_string(),
                 index: 3,
@@ -2541,7 +2544,7 @@ mod tests {
         };
         let bed_config_cpg = BedConfig {
             path: PathBuf::from("https://gap.cog.sanger.ac.uk/GCA_016920705.1/base_content/k2/GCA_016920705.1.CpG.1k.bedGraph.gz"),
-            local_path: Some(PathBuf::from("GCA_016920705.1.CpG.1k.bedGraph.gz")),
+            local_path: Some(fixtures.join("GCA_016920705.1.CpG.1k.bedGraph.gz")),
             value_columns: vec![ValueColumn {
                 label: "cpg".to_string(),
                 index: 3,
