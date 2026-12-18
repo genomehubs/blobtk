@@ -5,10 +5,12 @@ use std::fs::OpenOptions;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::LazyLock;
 
 use cpc::{eval, units::Unit};
 use csv::StringRecord;
 use derive_more::Debug;
+use regex::Regex;
 use schemars::JsonSchema;
 use serde;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -540,7 +542,8 @@ pub struct GHubsFieldConfig {
     // Default: keyword
     #[serde(skip_serializing_if = "Option::is_none")]
     pub return_type: Option<SummaryFunction>,
-    // Value separator
+    // Value separator: literal string by default. Use "regex:<pattern>" for regex (max 16 characters,
+    // no lookbehind), or "(?<!X)Y" to split on literal Y not preceded by the single character X.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub separator: Option<StringOrVec>,
     /// Source name
@@ -1584,15 +1587,94 @@ fn key_index(headers: &StringRecord, key: &str) -> Result<usize, error::Error> {
     }
 }
 
+/// Prefix that marks a separator as a regular expression rather than a literal string.
+const REGEX_SEPARATOR_PREFIX: &str = "regex:";
+/// Maximum length of a regex separator pattern (excluding the prefix).
+const MAX_REGEX_SEPARATOR_LEN: usize = 16;
+
+/// Rewrites exponent notation (e.g. `1.13e+01`) as plain decimal so that the
+/// `e` is not read as a constant and `+`/`-` do not act as separators.
+fn normalise_exponents(value: &str) -> String {
+    static EXPONENT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\d+(?:\.\d+)?[eE][+-]?\d+").unwrap());
+    EXPONENT
+        .replace_all(value, |caps: &regex::Captures| {
+            match caps[0].parse::<f64>() {
+                Ok(n) => format!("{}", n),
+                Err(_) => caps[0].to_string(),
+            }
+        })
+        .into_owned()
+}
+
+/// Parses the `(?<!X)Y` form used by legacy configs, returning (X, Y).
+/// X must be a single character and Y a non-empty literal.
+fn parse_lookbehind_separator(sep: &str) -> Option<(char, &str)> {
+    let rest = sep.strip_prefix("(?<!")?;
+    let mut chars = rest.chars();
+    let forbidden = chars.next()?;
+    let remainder = chars.as_str().strip_prefix(')')?;
+    if forbidden == ')' || forbidden == '\\' || remainder.is_empty() {
+        return None;
+    }
+    Some((forbidden, remainder))
+}
+
+/// Splits on `literal` wherever it is not immediately preceded by `forbidden`.
+fn split_unless_preceded_by(value: &str, forbidden: char, literal: &str) -> Vec<String> {
+    let mut parts = vec![];
+    let mut start = 0;
+    for (i, matched) in value.match_indices(literal) {
+        if value[..i].chars().next_back() == Some(forbidden) {
+            continue;
+        }
+        parts.push(value[start..i].to_string());
+        start = i + matched.len();
+    }
+    parts.push(value[start..].to_string());
+    parts
+}
+
+/// Splits a value on a separator, which is a literal string unless prefixed with `regex:`.
+/// The `(?<!X)Y` form is supported natively so legacy configs work unchanged.
+fn split_on_separator(value: &str, sep: &str) -> Result<Vec<String>, error::Error> {
+    if let Some(pattern) = sep.strip_prefix(REGEX_SEPARATOR_PREFIX) {
+        if pattern.len() > MAX_REGEX_SEPARATOR_LEN {
+            return Err(error::Error::ParseError(format!(
+                "Regex separator '{}' exceeds {} characters",
+                pattern, MAX_REGEX_SEPARATOR_LEN
+            )));
+        }
+        let re = regex::RegexBuilder::new(pattern)
+            .size_limit(1 << 20)
+            .build()
+            .map_err(|e| {
+                error::Error::ParseError(format!("Invalid regex separator '{}': {}", pattern, e))
+            })?;
+        Ok(re.split(value).map(str::to_string).collect())
+    } else if let Some((forbidden, literal)) = parse_lookbehind_separator(sep) {
+        Ok(split_unless_preceded_by(value, forbidden, literal))
+    } else {
+        Ok(value.split(sep).map(str::to_string).collect())
+    }
+}
+
 fn apply_function(value: String, field: &GHubsFieldConfig) -> (String, ValidationStatus) {
     if value.is_empty() || value == "None" || value == "NA" {
         return ("None".to_string(), ValidationStatus::Blank);
     }
     let mut val = value;
     if let Some(ref function) = field.function {
-        let equation = function.replace("{}", val.as_str());
-        let value = eval(equation.as_str(), false, Unit::NoUnit, false).unwrap();
-        val = format!("{}", value);
+        // Substitute a plain decimal so the evaluator never sees exponent notation
+        let number = match val.parse::<f64>() {
+            Ok(n) => n,
+            Err(_) => return ("None".to_string(), ValidationStatus::Error),
+        };
+        let equation = function.replace("{}", &format!("{}", number));
+        match eval(equation.as_str(), false, Unit::NoUnit, false) {
+            Ok(value) => val = format!("{}", value),
+            Err(_) => return ("None".to_string(), ValidationStatus::Error),
+        }
     }
     let field_spec = FieldSpec::from(field.clone());
     match apply_validation(val.clone(), &field_spec) {
@@ -1647,14 +1729,25 @@ fn process_value(
     });
 
     if let Some(separators) = sep {
-        // Fold so each separator is applied to the result of the previous replacement
-        let normalised = separators
+        // Exponent values must be plain decimal before splitting, otherwise
+        // the '-' in e.g. 'e-01' would be treated as a separator
+        let mut normalised = if field.function.is_some() {
+            normalise_exponents(&value)
+        } else {
+            value
+        };
+        // Apply each separator to the result of the previous one
+        for sep in separators
             .iter()
             .map(|s| s.trim())
             .filter(|s| !s.is_empty())
-            .fold(value, |acc, sep| {
-                acc.split(sep).map(str::trim).collect::<Vec<_>>().join(";")
-            });
+        {
+            normalised = split_on_separator(&normalised, sep)?
+                .iter()
+                .map(|s| s.trim())
+                .collect::<Vec<_>>()
+                .join(";");
+        }
         input_values = normalised
             .split(';')
             .map(|s| s.trim().to_string())
@@ -1964,3 +2057,72 @@ impl GHubsConfig {
     }
 }
 // --- End default propagation helpers ---
+
+#[cfg(test)]
+mod exponent_separator_tests {
+    use super::*;
+
+    fn field_with(function: Option<&str>, separator: Option<&str>) -> GHubsFieldConfig {
+        GHubsFieldConfig {
+            function: function.map(str::to_string),
+            separator: separator.map(|s| StringOrVec::Single(s.to_string())),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn exponent_value_is_scaled_without_euler_constant() {
+        let field = field_with(Some("{} * 978000000"), None);
+        let (val, status) = apply_function("1.1300000000000001e+01".to_string(), &field);
+        assert_eq!(status, ValidationStatus::Valid);
+        let scaled: f64 = val.parse().unwrap();
+        assert!((scaled - 11.3 * 978_000_000.0).abs() < 1.0, "got {}", val);
+    }
+
+    #[test]
+    fn non_numeric_value_with_function_is_error_not_panic() {
+        let field = field_with(Some("{} * 2"), None);
+        let (_, status) = apply_function("abc".to_string(), &field);
+        assert_eq!(status, ValidationStatus::Error);
+    }
+
+    #[test]
+    fn exponent_values_split_on_minus_after_normalisation() {
+        let field = field_with(Some("{} * 1"), Some("-"));
+        let (_, _, status) =
+            process_value("8.0000000000000004e-01-1.2e-03".to_string(), &field).unwrap();
+        assert_eq!(status, ValidationStatus::Valid);
+    }
+
+    #[test]
+    fn literal_separator_treats_metacharacters_as_text() {
+        let parts = split_on_separator("5+B 3c.2", "+B").unwrap();
+        assert_eq!(parts, vec!["5", " 3c.2"]);
+    }
+
+    #[test]
+    fn legacy_lookbehind_separator_splits_without_prefix() {
+        let parts = split_on_separator("1e-01-2e-03", "(?<!e)-").unwrap();
+        assert_eq!(parts, vec!["1e-01", "2e-03"]);
+    }
+
+    #[test]
+    fn legacy_config_scales_exponent_value_with_lookbehind_separators() {
+        let field = field_with(Some("{} * 978000000"), Some("(?<!e)-"));
+        let (_, _, status) = process_value("1.1300000000000001e+01".to_string(), &field).unwrap();
+        assert_eq!(status, ValidationStatus::Valid);
+    }
+
+    #[test]
+    fn regex_prefix_enables_regex_split() {
+        let parts = split_on_separator("1,2;3", "regex:[,;]").unwrap();
+        assert_eq!(parts, vec!["1", "2", "3"]);
+    }
+
+    #[test]
+    fn regex_separator_rejects_lookbehind_and_long_patterns() {
+        assert!(split_on_separator("1e-01", "regex:(?<!e)-").is_err());
+        let long = format!("regex:{}", "a".repeat(MAX_REGEX_SEPARATOR_LEN + 1));
+        assert!(split_on_separator("a", &long).is_err());
+    }
+}
