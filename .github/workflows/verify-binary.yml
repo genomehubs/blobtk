@@ -22,14 +22,19 @@ jobs:
             - name: Inspect and run binary smoke test
               run: |
                   ls -l dist
-                  chmod +x dist/${{ inputs.binary_glob }} || true
-                  file dist/${{ inputs.binary_glob }} || true
-                  for f in dist/${{ inputs.binary_glob }}; do
-                    if [ -f "$f" ]; then
-                      echo "== $f =="
-                      "$f" --version || true
-                      if command -v ldd >/dev/null 2>&1; then ldd "$f" || true; fi
-                      "$f" plot --shape grid --view blob -d tests/fixtures/minimal_blobdir -o dist/out.svg || true
-                      ls -l dist/out.svg || true
-                    fi
+                  shopt -s nullglob
+                  bins=(dist/${{ inputs.binary_glob }})
+                  if [ ${#bins[@]} -eq 0 ]; then
+                    echo "No binaries matched dist/${{ inputs.binary_glob }}" >&2
+                    exit 1
+                  fi
+                  for f in "${bins[@]}"; do
+                    chmod +x "$f"
+                    echo "== $f =="
+                    file "$f"
+                    "$f" --version
+                    if command -v ldd >/dev/null 2>&1; then ldd "$f" || true; fi
+                    rm -f dist/out.svg
+                    "$f" plot --shape grid --view blob -d tests/fixtures/minimal_blobdir -o dist/out.svg
+                    test -s dist/out.svg
                   done

@@ -12,13 +12,7 @@ cp $RECIPE_DIR/dist/blobtk $PREFIX/bin/blobtk
 chmod 755 $PREFIX/bin/blobtk
 
 
-# install python library from wheel
-PY_TAG=cp${PY_VER/./}
-WHEEL=$RECIPE_DIR/dist/blobtk-*-$PY_TAG-*.whl
-#if [[ "$OSTYPE" == "linux"* ]]; then
-#    WHEEL=$RECIPE_DIR/dist/blobtk-*-$PY_TAG-*.manylinux2014_x86_64.whl
-#elif [[ "$OSTYPE" == "darwin"* ]]; then
-#    WHEEL=$RECIPE_DIR/dist/blobtk-*-$PY_TAG-*_universal2.whl
-#fi
+# install python library from the abi3 wheel (one wheel covers CPython 3.10+)
+WHEEL=$RECIPE_DIR/dist/blobtk-*-cp3*-abi3-*.whl
 $PYTHON -m pip install $WHEEL
 

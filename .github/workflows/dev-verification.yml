@@ -63,6 +63,7 @@ jobs:
     uses: ./.github/workflows/build-macos-binary.yml
     with:
       rust_directory: ./rust
+      runner: macos-15-intel
       target: x86_64-apple-darwin
       output_name: blobtk-macos-x64
       artifact_name: binaries-macos-x64
@@ -85,10 +86,7 @@ jobs:
     uses: ./.github/workflows/build-wheels.yml
     with:
       rust_directory: ./rust
-      python_versions: '["3.11"]'
-      target: x86_64-unknown-linux-gnu
       platform: linux
-      rust_toolchain: "1.91.0"
       manylinux: "2014"
     needs: [test]
 
@@ -96,7 +94,7 @@ jobs:
     uses: ./.github/workflows/verify-wheels.yml
     with:
       python_versions: '["3.11"]'
-      artifact_prefix: "wheels-linux-"
+      artifact_name: "wheels-linux"
       test_path: "tests/test_grid_smoke.py::test_grid_smoke"
     needs: [linux-wheels]
 
@@ -104,7 +102,7 @@ jobs:
     uses: ./.github/workflows/verify-wheels.yml
     with:
       python_versions: '["3.11"]'
-      artifact_prefix: "wheels-linux-"
+      artifact_name: "wheels-linux"
       test_path: "rust/test"
     needs: [linux-wheels]
 

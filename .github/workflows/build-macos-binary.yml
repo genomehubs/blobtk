@@ -25,10 +25,14 @@ on:
                 required: false
                 type: string
                 default: "10.13"
+            runner:
+                required: false
+                type: string
+                default: macos-latest
 
 jobs:
     build-macos:
-        runs-on: macos-latest
+        runs-on: ${{ inputs.runner }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
             - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -39,9 +43,9 @@ jobs:
                       ~/.cargo/registry/cache/
                       ~/.cargo/git/db/
                       ${{ inputs.rust_directory }}/target/
-                  key: ${{ runner.os }}-cargo-${{ hashFiles('rust/Cargo.lock') }}
+                  key: ${{ runner.os }}-cargo-${{ inputs.target }}-${{ hashFiles('rust/Cargo.lock') }}
                   restore-keys: |
-                      ${{ runner.os }}-cargo-
+                      ${{ runner.os }}-cargo-${{ inputs.target }}-
             - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
               with:
                   python-version: "3.10"
@@ -52,6 +56,8 @@ jobs:
                   targets: ${{ inputs.target }}
             - name: Build
               working-directory: ${{ inputs.rust_directory }}
+              env:
+                  MACOSX_DEPLOYMENT_TARGET: ${{ inputs.mac_deployment_target }}
               run: |
                   cargo build --target=${{ inputs.target }} --release
             - name: Rename binary
